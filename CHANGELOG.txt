@@ -1,0 +1,5 @@
+Force Unleashed PC - changes
+
+0.1.0
+- First version: the PSP game (ULES00981) translated to C by static recompilation, with the runtime of the
+  Lethal Alliance PC port. The game is read from BOOT.BIN, the unencrypted copy of EBOOT.BIN on the disc.
