@@ -480,12 +480,28 @@ static DWORD WINAPI quit_later(void *arg)
 {
     Sleep(*(DWORD *)arg * 1000);
     rt_log("test time is up (%lu s)", *(DWORD *)arg);
+    int video_request_shot(const char *path, unsigned wait_ms);
+    if (!video_request_shot("native_shot.bmp", 3000)) rt_log("the game thread did not take the screenshot in time");
     if (g_main_thread) SuspendThread(g_main_thread);
     profile_report();
     kernel_dump_threads();
-    video_screenshot("native_shot.bmp");
     if (!g_set.renderer) { void ge_dump_targets(void); ge_dump_targets(); }   /* Direct3D: only the game thread may read its targets */
     TerminateProcess(GetCurrentProcess(), 0);   /* no orderly exit: game threads are still running */
+    return 0;
+}
+
+/* --shots N: a screenshot every N seconds (native_shot_<seconds>.bmp), taken by the game thread */
+static DWORD WINAPI shots_every(void *arg)
+{
+    DWORD n = *(DWORD *)arg, t = 0;
+    int video_request_shot(const char *path, unsigned wait_ms);
+    for (;;) {
+        Sleep(n * 1000);
+        t += n;
+        char p[64];
+        snprintf(p, sizeof p, "native_shot_%03lu.bmp", t);
+        if (video_request_shot(p, 3000)) rt_log("screenshot %s", p);
+    }
     return 0;
 }
 
@@ -515,6 +531,11 @@ int main(int argc, char **argv)
             CreateThread(NULL, 0, profiler, NULL, 0, NULL);
         }
         if (!strcmp(argv[i], "--gedump") && i + 1 < argc) { extern int g_ge_dump; g_ge_dump = atoi(argv[i + 1]); }
+        if (!strcmp(argv[i], "--shots") && i + 1 < argc) {
+            static DWORD every;
+            every = (DWORD)atoi(argv[i + 1]);
+            if (every) CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)(void *)shots_every, &every, 0, NULL);
+        }
         if (!strcmp(argv[i], "--seconds") && i + 1 < argc) {
             g_quiet = 1;
             /* testing: close by itself after a while */

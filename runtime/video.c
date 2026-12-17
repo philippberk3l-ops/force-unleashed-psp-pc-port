@@ -71,9 +71,29 @@ void video_init(void)
     if (g_set.fullscreen) toggle_fullscreen();
 }
 
+/* Screenshots for test runs. With Direct3D only the game thread may read its pictures back, so
+   another thread (the test timer, --shots) asks for one and the game thread takes it here. */
+static volatile LONG g_shot_req;
+static char g_shot_path[MAX_PATH];
+static HANDLE g_shot_done;
+
+int video_request_shot(const char *path, unsigned wait_ms)
+{
+    if (!g_shot_done) g_shot_done = CreateEventA(NULL, FALSE, FALSE, NULL);
+    snprintf(g_shot_path, sizeof g_shot_path, "%s", path);
+    ResetEvent(g_shot_done);
+    InterlockedExchange(&g_shot_req, 1);
+    return WaitForSingleObject(g_shot_done, wait_ms) == WAIT_OBJECT_0;
+}
+
 void video_pump(void)
 {
     MSG msg;
+    if (g_shot_req) {
+        video_screenshot(g_shot_path);
+        InterlockedExchange(&g_shot_req, 0);
+        SetEvent(g_shot_done);
+    }
     while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
@@ -102,7 +122,7 @@ void video_screenshot(const char *path)
 {
     { u32 *px; int w, h, sw, sh;
       if (ge_snapshot(&px, &w, &h, &sw, &sh)) { g_last_px = px; g_last_w = w; g_last_h = h; g_last_sw = sw; g_last_sh = sh; } }
-    if (!g_last_px) return;
+    if (!g_last_px || g_last_sw <= 0 || g_last_sh <= 0) return;
     FILE *f = fopen(path, "wb");
     if (!f) return;
     int w = g_last_sw, h = g_last_sh;

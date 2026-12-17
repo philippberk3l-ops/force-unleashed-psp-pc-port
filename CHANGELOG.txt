@@ -3,3 +3,9 @@ Force Unleashed PC - changes
 0.1.0
 - First version: the PSP game (ULES00981) translated to C by static recompilation, with the runtime of the
   Lethal Alliance PC port. The game is read from BOOT.BIN, the unencrypted copy of EBOOT.BIN on the disc.
+- The game boots to its main menu: the LucasArts and Krome logo movies (scePsmfPlayer), the autosave
+  notice, Press START and the menus, drawn with Direct3D 11 WARP on the processor.
+- New system calls: the movie player, ATRAC3plus sound files, the message box, sleep/wake-up and message
+  boxes, more file calls.
+- Test switches: --shots N saves native_shot_<seconds>.bmp every N seconds; the test timer's own
+  screenshot (native_shot.bmp) is now taken by the game thread, so it no longer crashes.
