@@ -261,3 +261,17 @@ u32 sas_GetEndFlag(CPU *c)
     for (int i = 0; i < NV; i++) if (!g_v[i].on) f |= 1u << i;
     return f;
 }
+
+/* ------------------------------------------------------------------ more calls (The Force Unleashed) */
+
+static int g_outmode;
+u32 sas_GetGrain(CPU *c) { return (u32)g_grain; }
+u32 sas_SetGrain(CPU *c) { g_grain = (int)A(1) ? (int)A(1) : g_grain; return 0; }
+u32 sas_GetOutputmode(CPU *c) { return (u32)g_outmode; }
+u32 sas_SetOutputmode(CPU *c) { g_outmode = (int)A(1); return 0; }
+/* __sceSasGetAllEnvelopeHeights(core, heights[32]) */
+u32 sas_GetAllEnvelopeHeights(CPU *c)
+{
+    for (int i = 0; i < NV; i++) SW(A(1) + 4 * i, (u32)g_v[i].env_h);
+    return 0;
+}

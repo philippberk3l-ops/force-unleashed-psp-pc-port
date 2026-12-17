@@ -530,3 +530,227 @@ u32 mpeg_AtracDecode(CPU *c)
 /* the player closing a movie (logged: tells why a movie ended) */
 u32 mpeg_Delete(CPU *c) { if (mlog()) rt_log("mpeg: movie closed after %llu pictures (read %zu of %u)", (unsigned long long)g_frames_in, g_ps.len, g_stream_size); return 0; }
 u32 mpeg_UnRegistStream(CPU *c) { if (mlog()) rt_log("mpeg: stream %X closed", A(1)); return 0; }
+
+/* ------------------------------------------------------------------ scePsmfPlayer (The Force Unleashed)
+
+   The higher-level movie player: the game names a PMF file and asks for pictures and sound;
+   the player reads the file itself. Here the whole file is read from the ISO at once and
+   goes through the same demuxer and decoders as sceMpeg above. The picture follows the sound:
+   a new picture is decoded only when the sound has reached its time, so the movie keeps the
+   pace of the sound the game plays. */
+
+#define PSMF_NONE 0
+#define PSMF_INIT 1
+#define PSMF_STANDBY 2
+#define PSMF_PLAYING 4
+#define PSMF_FINISHED 0x200
+#define PSMF_NO_MORE_DATA 0x8061600Cu
+
+static int g_pp_status, g_pp_pixfmt = 3, g_pp_loop, g_pp_video_done, g_pp_audio_done;
+static u32 g_pp_scratch;                 /* guest memory: the last picture, 512 x 272 RGBA */
+static int g_pp_have_pic;
+static u64 g_pp_vpts, g_pp_next_vpts, g_pp_apts, g_pp_last_pts;
+static int g_pp_has_audio;
+u32 kalloc_user(u32 size, int high, const char *what);
+
+/* the next picture's data from the video queue into g_au; returns 0 at the end */
+static int pp_next_au(void)
+{
+    Stream *s = &g_v;
+    int start = find_aud(s->q.b, s->pos, s->q.len);
+    if (start < 0) return 0;
+    int next = find_aud(s->q.b, (size_t)start + 5, s->q.len);
+    if (next < 0) next = (int)s->q.len;
+    size_t n = (size_t)(next - start);
+    if (n > g_au_cap) { g_au_cap = n * 2; g_au = realloc(g_au, g_au_cap); }
+    memcpy(g_au, s->q.b + start, n);
+    g_au_len = n;
+    Mark *m = mark_for(s, (size_t)start);
+    g_au_pts = m && m->pts != (u64)-1 ? m->pts : g_au_pts + 3003;
+    s->pos = (size_t)next;
+    return 1;
+}
+
+/* the time of the picture after the current one, without taking it */
+static u64 pp_peek_pts(void)
+{
+    Stream *s = &g_v;
+    int start = find_aud(s->q.b, s->pos, s->q.len);
+    if (start < 0) return (u64)-1;
+    Mark *m = mark_for(s, (size_t)start);
+    return m && m->pts != (u64)-1 ? m->pts : g_au_pts + 3003;
+}
+
+static void pp_rewind(void)
+{
+    g_v.pos = 0; g_v.mi = 0; g_a.pos = 0; g_a.mi = 0;
+    dec_restart();
+    la_at3p_reset(g_at3);
+    g_snd_len = 0;
+    g_pp_video_done = g_pp_audio_done = 0;
+    g_pp_have_pic = 0;
+    g_pp_vpts = 0;
+    g_pp_apts = g_a.nm ? g_a.m[0].pts : 0;
+    if (g_pp_apts == (u64)-1) g_pp_apts = 0;
+    g_pp_next_vpts = pp_peek_pts();
+}
+
+u32 psmfplayer_Create(CPU *c)
+{
+    if (!g_pp_scratch) g_pp_scratch = kalloc_user(512 * 272 * 4, 1, "movie picture");
+    g_pp_status = PSMF_INIT;
+    g_pp_pixfmt = 3;
+    rt_log("movie player: created");
+    return 0;
+}
+
+u32 psmfplayer_SetPsmf(CPU *c)
+{
+    const char *name = (const char *)PTR(A(1));
+    char path[300];
+    const char *colon = strchr(name, ':');
+    const char *p = colon ? colon + 1 : name;
+    if (*p == '/') snprintf(path, sizeof path, "%s", p);
+    else snprintf(path, sizeof path, "/PSP_GAME/USRDIR/%s", p);
+    u32 size = 0;
+    u8 *data = iso_read_whole(path, &size);
+    if (!data || size < 0x800) { rt_log("movie player: %s not found", name); free(data); return ERR_NOT_FOUND_FILE; }
+    u32 off = (u32)data[8] << 24 | (u32)data[9] << 16 | (u32)data[10] << 8 | data[11];
+    u32 len = (u32)data[12] << 24 | (u32)data[13] << 16 | (u32)data[14] << 8 | data[15];
+    if (off > size) off = size;
+    if (!len || off + len > size) len = size - off;
+    mpeg_reset();
+    g_rb = 0;
+    g_stream_size = len;
+    buf_add(&g_ps, data + off, len);
+    free(data);
+    demux();
+    g_pp_has_audio = g_a.q.len > 0;
+    pp_rewind();
+    g_pp_status = PSMF_STANDBY;
+    rt_log("movie player: %s, %u bytes, video %zu bytes, sound %zu bytes", path, len, g_v.q.len, g_a.q.len);
+    return 0;
+}
+
+u32 psmfplayer_ConfigPlayer(CPU *c)
+{
+    if (A(1) == 0) g_pp_loop = A(2) == 0;            /* mode 0: loop (0 = loop, 1 = play once) */
+    else if (A(1) == 1) g_pp_pixfmt = (int)A(2);     /* mode 1: picture format */
+    return 0;
+}
+
+/* scePsmfPlayerGetPsmfInfo(player, info): last time stamp, video, sound and PCM stream counts */
+u32 psmfplayer_GetPsmfInfo(CPU *c)
+{
+    u64 last = 0;
+    for (int i = 0; i < g_v.nm; i++) if (g_v.m[i].pts != (u64)-1 && g_v.m[i].pts > last) last = g_v.m[i].pts;
+    SW(A(1), (u32)last);
+    SW(A(1) + 4, 1);
+    SW(A(1) + 8, g_pp_has_audio ? 1 : 0);
+    SW(A(1) + 12, 0);
+    SW(A(1) + 16, 1);
+    return 0;
+}
+
+u32 psmfplayer_Start(CPU *c)
+{
+    pp_rewind();
+    dec_open();
+    g_pp_status = PSMF_PLAYING;
+    g_frames_in = g_frames_out = 0;
+    return 0;
+}
+
+u32 psmfplayer_Update(CPU *c)
+{
+    if (g_pp_status != PSMF_PLAYING) return 0;
+    if (g_pp_video_done && (g_pp_audio_done || !g_pp_has_audio)) {
+        if (g_pp_loop) pp_rewind();
+        else {
+            g_pp_status = PSMF_FINISHED;
+            rt_log("movie player: finished after %llu pictures", (unsigned long long)g_frames_out);
+        }
+    }
+    return 0;
+}
+
+u32 psmfplayer_GetCurrentStatus(CPU *c) { return (u32)g_pp_status; }
+
+static void pp_copy_picture(u32 dst, int stride)
+{
+    const u8 *src = PTR(g_pp_scratch);
+    for (int y = 0; y < 272; y++) {
+        const u8 *s = src + (size_t)y * 512 * 4;
+        if (g_pp_pixfmt == 3) { memcpy(PTR(dst + (u32)(y * stride * 4)), s, 480 * 4); continue; }
+        u16 *o = (u16 *)PTR(dst + (u32)(y * stride * 2));
+        for (int x = 0; x < 480; x++) {
+            u32 r = s[4 * x], g = s[4 * x + 1], b = s[4 * x + 2];
+            o[x] = g_pp_pixfmt == 0 ? (u16)((r >> 3) | (g >> 2) << 5 | (b >> 3) << 11)
+                 : g_pp_pixfmt == 1 ? (u16)((r >> 3) | (g >> 3) << 5 | (b >> 3) << 10 | 0x8000)
+                 : (u16)((r >> 4) | (g >> 4) << 4 | (b >> 4) << 8 | 0xF000);
+        }
+    }
+}
+
+/* scePsmfPlayerGetVideoData(player, data): data = { frame width, picture buffer, picture time } */
+u32 psmfplayer_GetVideoData(CPU *c)
+{
+    u32 vd = A(1);
+    if (g_pp_status != PSMF_PLAYING && g_pp_status != PSMF_FINISHED) return 0x80616001u;
+    int stride = (int)LW(vd) ? (int)LW(vd) : 512;
+    u32 dst = LW(vd + 4);
+    /* a new picture when the sound has caught up with it (or always, without sound) */
+    while (!g_pp_video_done && (!g_pp_has_audio || g_pp_audio_done || g_pp_next_vpts == (u64)-1 || g_pp_next_vpts <= g_pp_apts)) {
+        if (!pp_next_au()) { g_pp_video_done = 1; break; }
+        if (dec_open()) {
+            int got = dec_take(g_pp_scratch, 512);
+            dec_feed(g_au, g_au_len, g_au_pts);
+            if (!got) got = dec_take(g_pp_scratch, 512);
+            if (got) { g_pp_have_pic = 1; g_frames_out++; }
+        }
+        g_pp_vpts = g_au_pts;
+        g_frames_in++;
+        g_pp_next_vpts = pp_peek_pts();
+        if (g_pp_next_vpts == (u64)-1) g_pp_video_done = 1;
+        if (!g_pp_has_audio) break;
+        if (g_pp_next_vpts > g_pp_apts) break;
+        break;                                       /* at most one picture per call */
+    }
+    if (dst && g_pp_have_pic) pp_copy_picture(dst, stride);
+    SW(vd + 8, (u32)g_pp_vpts);
+    g_pp_last_pts = g_pp_vpts;
+    return 0;
+}
+
+/* scePsmfPlayerGetAudioData(player, buffer): 2048 stereo 16-bit samples */
+u32 psmfplayer_GetAudioData(CPU *c)
+{
+    u32 out = A(1);
+    if (out) memset(PTR(out), 0, 2048 * 4);
+    if (g_pp_status != PSMF_PLAYING) return 0x80616001u;
+    if (!g_pp_has_audio || g_pp_audio_done) return PSMF_NO_MORE_DATA;
+    u8 au[0x20];
+    CPU tmp = *c;
+    tmp.r[6] = 0; tmp.r[7] = 0;                      /* no access unit / attribute to fill */
+    (void)au;
+    if (mpeg_GetAtracAu(&tmp) != 0) { g_pp_audio_done = 1; return PSMF_NO_MORE_DATA; }
+    tmp.r[6] = out;
+    mpeg_AtracDecode(&tmp);
+    g_pp_apts += 2048 * 90000 / 44100;
+    return 0;
+}
+
+u32 psmfplayer_GetAudioOutSize(CPU *c) { return 2048 * 4; }
+
+u32 psmfplayer_GetCurrentPts(CPU *c)
+{
+    if (g_pp_status < PSMF_STANDBY) return 0x80616001u;
+    if (!g_frames_in) return 0x8061600Cu;
+    SW(A(1), (u32)g_pp_last_pts);
+    return 0;
+}
+
+u32 psmfplayer_Stop(CPU *c) { g_pp_status = PSMF_STANDBY; rt_log("movie player: stopped"); return 0; }
+u32 psmfplayer_Break(CPU *c) { return 0; }
+u32 psmfplayer_ReleasePsmf(CPU *c) { mpeg_reset(); g_pp_status = PSMF_INIT; return 0; }
+u32 psmfplayer_Delete(CPU *c) { g_pp_status = PSMF_NONE; return 0; }

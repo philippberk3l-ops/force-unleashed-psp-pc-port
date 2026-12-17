@@ -497,6 +497,63 @@ u32 sas_Init(CPU *), sas_Core(CPU *), sas_CoreWithMix(CPU *), sas_SetVoice(CPU *
     sas_SetNoise(CPU *), sas_SetADSR(CPU *), sas_SetADSRmode(CPU *), sas_SetSL(CPU *), sas_SetSimpleADSR(CPU *),
     sas_GetEnvelopeHeight(CPU *), sas_GetEndFlag(CPU *);
 
+/* ------------------------------------------------------------------ calls The Force Unleashed adds */
+
+u32 k_DelayThreadCB(CPU *), k_WaitThreadEndCB(CPU *), k_SleepThread(CPU *), k_SleepThreadCB(CPU *),
+    k_WakeupThread(CPU *), k_CancelWakeupThread(CPU *), k_CreateMbx(CPU *), k_DeleteMbx(CPU *), k_SendMbx(CPU *),
+    k_PollMbx(CPU *), k_ReceiveMbx(CPU *), k_ReceiveMbxCB(CPU *);
+u32 io_WriteAsync(CPU *), io_Lseek32Async(CPU *), io_WaitAsyncCB(CPU *), io_Getstat(CPU *);
+u32 sas_GetGrain(CPU *), sas_SetGrain(CPU *), sas_GetOutputmode(CPU *), sas_SetOutputmode(CPU *), sas_GetAllEnvelopeHeights(CPU *);
+u32 atrac_SetDataAndGetID(CPU *), atrac_ReleaseAtracID(CPU *), atrac_SetLoopNum(CPU *), atrac_DecodeData(CPU *);
+u32 psmfplayer_Create(CPU *), psmfplayer_SetPsmf(CPU *), psmfplayer_ConfigPlayer(CPU *), psmfplayer_GetPsmfInfo(CPU *),
+    psmfplayer_Start(CPU *), psmfplayer_Update(CPU *), psmfplayer_GetCurrentStatus(CPU *), psmfplayer_GetVideoData(CPU *),
+    psmfplayer_GetAudioData(CPU *), psmfplayer_GetAudioOutSize(CPU *), psmfplayer_GetCurrentPts(CPU *), psmfplayer_Stop(CPU *),
+    psmfplayer_Break(CPU *), psmfplayer_ReleasePsmf(CPU *), psmfplayer_Delete(CPU *);
+
+u32 audio_Output2ChangeLength(CPU *c) { g_ach[8].samples = (int)A(0); return 0; }
+u32 audio_Output2GetRestSample(CPU *c) { return (u32)audio_queued(8); }
+
+/* The system's message box. The game shows one for errors and questions (save data);
+   here it is logged and closed at once as if the first button (Yes / OK) was pressed. */
+static int g_msg_status;
+u32 util_MsgDialogInitStart(CPU *c)
+{
+    u32 p = A(0);
+    rt_log("message box (mode %u, error %08X): %.200s", LW(p + 0x30), LW(p + 0x34), (const char *)PTR(p + 0x38));
+    SW(p + 0x23C, 1);                                   /* button pressed: yes */
+    g_msg_status = 1;
+    return 0;
+}
+u32 util_MsgDialogGetStatus(CPU *c)
+{
+    int s = g_msg_status;
+    if (s == 1) g_msg_status = 2;
+    else if (s == 2) g_msg_status = 3;
+    else if (s == 4) g_msg_status = 0;
+    return (u32)s;
+}
+u32 util_MsgDialogShutdownStart(CPU *c) { g_msg_status = 4; return 0; }
+u32 util_MsgDialogAbort(CPU *c) { g_msg_status = 3; return 0; }
+
+/* sceUtilityGetSystemParamString(id, buffer, size): 1 = the player's nickname */
+u32 util_GetSystemParamString(CPU *c)
+{
+    const char *v = A(0) == 1 ? "Player" : "";
+    snprintf((char *)PTR(A(1)), A(2), "%s", v);
+    return 0;
+}
+
+/* sceImposeGetLanguageMode(&language, &button): the same as the system settings */
+u32 impose_GetLanguageMode(CPU *c)
+{
+    if (A(0)) SW(A(0), (u32)g_language);
+    if (A(1)) SW(A(1), g_confirm_cross ? 1 : 0);
+    return 0;
+}
+
+u32 wlan_GetEtherAddr(CPU *c) { static const u8 mac[6] = {0x00, 0x1F, 0x00, 0x12, 0x34, 0x56}; memcpy(PTR(A(0)), mac, 6); return 0; }
+u32 ge_EdramGetSize(CPU *c) { return 0x00200000u; }
+
 static const struct { const char *name; HleFn fn; } g_impl[] = {
     /* threads and synchronisation */
     {"sceKernelCreateThread", k_CreateThread}, {"sceKernelStartThread", k_StartThread},
@@ -601,6 +658,37 @@ static const struct { const char *name; HleFn fn; } g_impl[] = {
     {"sceNetAdhocInit", net_Unavailable}, {"sceNetAdhocTerm", hle_Zero}, {"sceNetAdhocctlInit", net_Unavailable},
     {"sceNetAdhocctlTerm", hle_Zero}, {"sceNetAdhocctlGetState", net_AdhocctlGetState},
     {"sceNetAdhocMatchingInit", net_Unavailable},
+    /* added for The Force Unleashed */
+    {"sceKernelDelayThreadCB", k_DelayThreadCB}, {"sceKernelWaitThreadEndCB", k_WaitThreadEndCB},
+    {"sceKernelSleepThread", k_SleepThread}, {"sceKernelSleepThreadCB", k_SleepThreadCB},
+    {"sceKernelWakeupThread", k_WakeupThread}, {"sceKernelCancelWakeupThread", k_CancelWakeupThread},
+    {"sceKernelCreateMbx", k_CreateMbx}, {"sceKernelDeleteMbx", k_DeleteMbx}, {"sceKernelSendMbx", k_SendMbx},
+    {"sceKernelPollMbx", k_PollMbx}, {"sceKernelReceiveMbx", k_ReceiveMbx}, {"sceKernelReceiveMbxCB", k_ReceiveMbxCB},
+    {"sceKernelVolatileMemTryLock", k_VolatileMemLock}, {"SysMemUserForUser_315AD3A0", hle_Zero},
+    {"sceIoGetstat", io_Getstat}, {"sceIoWriteAsync", io_WriteAsync}, {"sceIoLseek32Async", io_Lseek32Async},
+    {"sceIoWaitAsyncCB", io_WaitAsyncCB},
+    {"sceUmdWaitDriveStatCB", umd_Zero}, {"sceUmdRegisterUMDCallBack", umd_Zero}, {"sceUmdUnRegisterUMDCallBack", umd_Zero},
+    {"sceCtrlSetIdleCancelThreshold", hle_Zero}, {"sceGeEdramGetSize", ge_EdramGetSize},
+    {"sceAudioOutput2ChangeLength", audio_Output2ChangeLength}, {"sceAudioOutput2GetRestSample", audio_Output2GetRestSample},
+    {"__sceSasGetGrain", sas_GetGrain}, {"__sceSasSetGrain", sas_SetGrain}, {"__sceSasGetOutputmode", sas_GetOutputmode},
+    {"__sceSasSetOutputmode", sas_SetOutputmode}, {"__sceSasGetAllEnvelopeHeights", sas_GetAllEnvelopeHeights},
+    {"sceAtracSetDataAndGetID", atrac_SetDataAndGetID}, {"sceAtracReleaseAtracID", atrac_ReleaseAtracID},
+    {"sceAtracSetLoopNum", atrac_SetLoopNum}, {"sceAtracDecodeData", atrac_DecodeData},
+    {"sceUtilityLoadModule", hle_Zero}, {"sceUtilityUnloadModule", hle_Zero},
+    {"sceUtilityMsgDialogInitStart", util_MsgDialogInitStart}, {"sceUtilityMsgDialogGetStatus", util_MsgDialogGetStatus},
+    {"sceUtilityMsgDialogShutdownStart", util_MsgDialogShutdownStart}, {"sceUtilityMsgDialogUpdate", hle_Zero},
+    {"sceUtilityMsgDialogAbort", util_MsgDialogAbort}, {"sceUtilityGetSystemParamString", util_GetSystemParamString},
+    {"scePower_EBD177D6", hle_Zero},                    /* scePowerSetClockFrequency under its later NID */
+    {"sceImposeGetLanguageMode", impose_GetLanguageMode}, {"sceImposeSetLanguageMode", hle_Zero},
+    {"sceWlanGetEtherAddr", wlan_GetEtherAddr},
+    {"scePsmfPlayerCreate", psmfplayer_Create}, {"scePsmfPlayerSetPsmf", psmfplayer_SetPsmf},
+    {"scePsmfPlayerConfigPlayer", psmfplayer_ConfigPlayer}, {"scePsmfPlayerGetPsmfInfo", psmfplayer_GetPsmfInfo},
+    {"scePsmfPlayerStart", psmfplayer_Start}, {"scePsmfPlayerUpdate", psmfplayer_Update},
+    {"scePsmfPlayerGetCurrentStatus", psmfplayer_GetCurrentStatus}, {"scePsmfPlayerGetVideoData", psmfplayer_GetVideoData},
+    {"scePsmfPlayerGetAudioData", psmfplayer_GetAudioData}, {"scePsmfPlayerGetAudioOutSize", psmfplayer_GetAudioOutSize},
+    {"scePsmfPlayerGetCurrentPts", psmfplayer_GetCurrentPts}, {"scePsmfPlayerStop", psmfplayer_Stop},
+    {"scePsmfPlayerBreak", psmfplayer_Break}, {"scePsmfPlayerReleasePsmf", psmfplayer_ReleasePsmf},
+    {"scePsmfPlayerDelete", psmfplayer_Delete},
 };
 
 static HleFn *g_bound;

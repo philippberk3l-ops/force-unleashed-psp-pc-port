@@ -509,3 +509,57 @@ u32 io_Dclose(CPU *c)
 u32 umd_DriveStat(CPU *c) { return 0x32; }      /* present, initialised, readable */
 u32 umd_Zero(CPU *c) { return 0; }
 u32 umd_One(CPU *c) { return 1; }
+
+/* ------------------------------------------------------------------ more calls (The Force Unleashed) */
+
+u32 io_WriteAsync(CPU *c)
+{
+    PspFile *f = fd_get(A(0));
+    if (!f) return ERR_BAD_FILE;
+    f->async_result = (s32)io_Write(c);
+    f->async_pending = 1;
+    return 0;
+}
+
+/* sceIoLseek32Async(fd, offset, whence): 32-bit offset in a1 */
+u32 io_Lseek32Async(CPU *c)
+{
+    PspFile *f = fd_get(A(0));
+    if (!f) return ERR_BAD_FILE;
+    f->async_result = do_seek(A(0), (s64)(s32)A(1), A(2));
+    f->async_pending = 1;
+    return 0;
+}
+
+u32 io_WaitAsyncCB(CPU *c) { u32 r = async_done(c); run_callbacks(); return r; }
+
+/* sceIoGetstat(path, SceIoStat *): mode, attributes, size and three dates (left at zero) */
+u32 io_Getstat(CPU *c)
+{
+    char p[512];
+    int kind = resolve((const char *)PTR(A(0)), p, sizeof p);
+    u32 st = A(1);
+    memset(PTR(st), 0, 0x58);
+    if (kind == DEV_UMD) {
+        IsoEntry *e = iso_find(p);
+        if (!e) return ERR_NOT_FOUND_FILE;
+        SW(st, e->dir ? 0x116Du : 0x216Du);          /* directory / file, r-x */
+        SW(st + 4, e->dir ? 0x10u : 0x20u);
+        SW(st + 8, e->dir ? 0 : e->size);
+        SW(st + 0x50, e->lba);                        /* st_private[0]: first sector */
+        return 0;
+    }
+    if (kind == DEV_MS) {
+        char h[MAX_PATH];
+        ms_host_path(h, sizeof h, p);
+        WIN32_FILE_ATTRIBUTE_DATA fa;
+        if (!GetFileAttributesExA(h, GetFileExInfoStandard, &fa)) return ERR_NOT_FOUND_FILE;
+        int dir = (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        SW(st, dir ? 0x11FFu : 0x21FFu);
+        SW(st + 4, dir ? 0x10u : 0x20u);
+        SW(st + 8, fa.nFileSizeLow);
+        SW(st + 12, fa.nFileSizeHigh);
+        return 0;
+    }
+    return ERR_NOT_FOUND_FILE;
+}
