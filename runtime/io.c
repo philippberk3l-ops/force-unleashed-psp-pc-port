@@ -16,6 +16,34 @@ static IsoEntry *g_ents;
 static int g_nents, g_cap;
 static u32 g_iso_sectors;
 
+/* Disc patches: byte ranges of the ISO replaced as they are read. A patch file
+   ("TFUP", count, then per patch: u64 ISO offset, u32 length, the bytes) is made
+   from the user's own disc by tools/restore_cut.py, so no game data ships. */
+typedef struct { u64 off; u32 len; u8 *data; } DiscPatch;
+static DiscPatch *g_patches;
+static int g_npatches;
+
+int disc_patch_load(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { rt_log("disc patch %s: cannot open", path); return 0; }
+    char magic[4]; u32 count = 0;
+    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "TFUP", 4) || fread(&count, 4, 1, f) != 1 || count > 100000) {
+        rt_log("disc patch %s: not a patch file", path); fclose(f); return 0;
+    }
+    g_patches = realloc(g_patches, (g_npatches + count) * sizeof *g_patches);
+    for (u32 i = 0; i < count; i++) {
+        DiscPatch *p = &g_patches[g_npatches];
+        if (fread(&p->off, 8, 1, f) != 1 || fread(&p->len, 4, 1, f) != 1 || p->len > (64u << 20)) break;
+        p->data = malloc(p->len ? p->len : 1);
+        if (fread(p->data, 1, p->len, f) != p->len) { free(p->data); break; }
+        g_npatches++;
+    }
+    fclose(f);
+    rt_log("disc patch %s: %d byte ranges", path, g_npatches);
+    return 1;
+}
+
 static void iso_read(u64 off, void *buf, u32 n)
 {
     OVERLAPPED ov = {0};
@@ -24,6 +52,11 @@ static void iso_read(u64 off, void *buf, u32 n)
     DWORD got = 0;
     if (!ReadFile(g_iso, buf, n, &got, &ov) || got < n)
         memset((u8 *)buf + got, 0, n - got);
+    for (int i = 0; i < g_npatches; i++) {
+        DiscPatch *p = &g_patches[i];
+        u64 lo = p->off > off ? p->off : off, hi = p->off + p->len < off + n ? p->off + p->len : off + n;
+        if (lo < hi) memcpy((u8 *)buf + (lo - off), p->data + (lo - p->off), (size_t)(hi - lo));
+    }
 }
 
 static void add_entry(const char *path, u32 lba, u32 size, int dir)

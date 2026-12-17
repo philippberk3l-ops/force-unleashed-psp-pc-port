@@ -531,6 +531,7 @@ int main(int argc, char **argv)
             CreateThread(NULL, 0, profiler, NULL, 0, NULL);
         }
         if (!strcmp(argv[i], "--gedump") && i + 1 < argc) { extern int g_ge_dump; g_ge_dump = atoi(argv[i + 1]); }
+        if (!strcmp(argv[i], "--discpatch") && i + 1 < argc) { int disc_patch_load(const char *); disc_patch_load(argv[i + 1]); }
         if (!strcmp(argv[i], "--xpad") && i + 1 < argc) { void xpad_script_set(const char *); xpad_script_set(argv[i + 1]); }
         if (!strcmp(argv[i], "--shots") && i + 1 < argc) {
             static DWORD every;
