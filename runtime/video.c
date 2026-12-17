@@ -291,6 +291,79 @@ static void bug_report_key(void)
     was_down = down;
 }
 
+/* An Xbox controller as a PSP: A = Cross (confirm on European PSPs), B = Circle, X = Square, Y = Triangle,
+   Start = START, Back = SELECT, LB or LT = L, RB or RT = R, d-pad, left stick = the PSP's stick. The PSP has
+   no right stick; it is passed on but the game does not read it. */
+static u32 map_xpad(const XPad *p, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
+{
+    u32 b = 0;
+    WORD w = p->buttons;
+    if (w & 0x0001) b |= PSP_UP;
+    if (w & 0x0002) b |= PSP_DOWN;
+    if (w & 0x0004) b |= PSP_LEFT;
+    if (w & 0x0008) b |= PSP_RIGHT;
+    if (w & 0x0010) b |= PSP_START;
+    if (w & 0x0020) b |= PSP_SELECT;
+    if (w & 0x0100) b |= PSP_L;
+    if (w & 0x0200) b |= PSP_R;
+    if (p->lt > 60) b |= PSP_L;
+    if (p->rt > 60) b |= PSP_R;
+    if (w & 0x1000) b |= PSP_CROSS;
+    if (w & 0x2000) b |= PSP_CIRCLE;
+    if (w & 0x4000) b |= PSP_SQUARE;
+    if (w & 0x8000) b |= PSP_TRI;
+    u8 x = stick(p->lx, 0), y = stick(p->ly, 1);
+    if (x != 128 || y != 128) { *lx = x; *ly = y; }
+    *rx = stick(p->rx, 0); *ry = stick(p->ry, 1);
+    return b;
+}
+
+/* --xpad "a@28,start@45,lt@50,lup@55": a made-up Xbox controller for test runs, fed through map_xpad
+   like a real one. Names: a b x y start back lb rb lt rt up down left right lup ldown lleft lright;
+   each is held for a quarter second at its time. */
+static struct { double at; WORD btn; int lt, rt, lx, ly; } g_xs[64];
+static int g_nxs;
+static double g_xs_t0;
+
+void xpad_script_set(const char *spec)
+{
+    static const struct { const char *n; WORD b; int lt, rt, lx, ly; } names[] = {
+        {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000}, {"start", 0x0010}, {"back", 0x0020},
+        {"lb", 0x0100}, {"rb", 0x0200}, {"lt", 0, 255}, {"rt", 0, 0, 255}, {"up", 0x0001}, {"down", 0x0002},
+        {"left", 0x0004}, {"right", 0x0008}, {"lup", 0, 0, 0, 0, 32767}, {"ldown", 0, 0, 0, 0, -32768},
+        {"lleft", 0, 0, 0, -32768}, {"lright", 0, 0, 0, 32767}};
+    char buf[1024];
+    snprintf(buf, sizeof buf, "%s", spec);
+    g_xs_t0 = now_s();
+    for (char *tok = strtok(buf, ","); tok && g_nxs < 64; tok = strtok(NULL, ",")) {
+        char *at = strchr(tok, '@');
+        if (!at) continue;
+        *at = 0;
+        for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+            if (!_stricmp(tok, names[i].n)) {
+                g_xs[g_nxs].at = atof(at + 1); g_xs[g_nxs].btn = names[i].b; g_xs[g_nxs].lt = names[i].lt;
+                g_xs[g_nxs].rt = names[i].rt; g_xs[g_nxs].lx = names[i].lx; g_xs[g_nxs].ly = names[i].ly; g_nxs++;
+            }
+    }
+    rt_log("controller script: %d presses", g_nxs);
+}
+
+static int xpad_script(XPad *p)
+{
+    if (!g_nxs) return 0;
+    double t = now_s() - g_xs_t0;
+    memset(p, 0, sizeof *p);
+    for (int i = 0; i < g_nxs; i++)
+        if (t >= g_xs[i].at && t < g_xs[i].at + 0.25) {
+            p->buttons |= g_xs[i].btn;
+            if (g_xs[i].lt) p->lt = (BYTE)g_xs[i].lt;
+            if (g_xs[i].rt) p->rt = (BYTE)g_xs[i].rt;
+            if (g_xs[i].lx) p->lx = (SHORT)g_xs[i].lx;
+            if (g_xs[i].ly) p->ly = (SHORT)g_xs[i].ly;
+        }
+    return 1;
+}
+
 void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
 {
     bug_report_key();
@@ -328,28 +401,18 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
         if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) g_xinput = (XInputGetStateFn)GetProcAddress(m, "XInputGetState");
     }
+    XPad fake;
+    if (xpad_script(&fake)) { b |= map_xpad(&fake, lx, ly, rx, ry); *buttons = b; return; }
     if (g_xinput) {
+        /* XInputGetState is slow on an empty slot, so slots without a pad are tried once a second */
+        static DWORD missing_since[4];
+        DWORD now = GetTickCount();
         for (DWORD i = 0; i < 4; i++) {
+            if (missing_since[i] && now - missing_since[i] < 1000) continue;
             XState st;
-            if (g_xinput(i, &st) != 0) continue;
-            WORD w = st.pad.buttons;
-            if (w & 0x0001) b |= PSP_UP;
-            if (w & 0x0002) b |= PSP_DOWN;
-            if (w & 0x0004) b |= PSP_LEFT;
-            if (w & 0x0008) b |= PSP_RIGHT;
-            if (w & 0x0010) b |= PSP_START;
-            if (w & 0x0020) b |= PSP_SELECT;
-            if (w & 0x0100) b |= PSP_L;                    /* left shoulder */
-            if (w & 0x0200) b |= PSP_R;                    /* right shoulder */
-            if (st.pad.lt > 60) b |= PSP_L;
-            if (st.pad.rt > 60) b |= PSP_R;
-            if (w & 0x1000) b |= PSP_CROSS;                /* A */
-            if (w & 0x2000) b |= PSP_CIRCLE;               /* B */
-            if (w & 0x4000) b |= PSP_SQUARE;               /* X */
-            if (w & 0x8000) b |= PSP_TRI;                  /* Y */
-            u8 x = stick(st.pad.lx, 0), y = stick(st.pad.ly, 1);
-            if (x != 128 || y != 128) { *lx = x; *ly = y; }
-            *rx = stick(st.pad.rx, 0); *ry = stick(st.pad.ry, 1);
+            if (g_xinput(i, &st) != 0) { missing_since[i] = now ? now : 1; continue; }
+            missing_since[i] = 0;
+            b |= map_xpad(&st.pad, lx, ly, rx, ry);
             break;
         }
     }

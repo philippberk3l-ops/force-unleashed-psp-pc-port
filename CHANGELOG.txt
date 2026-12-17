@@ -9,3 +9,7 @@ Force Unleashed PC - changes
   boxes, more file calls.
 - Test switches: --shots N saves native_shot_<seconds>.bmp every N seconds; the test timer's own
   screenshot (native_shot.bmp) is now taken by the game thread, so it no longer crashes.
+- Xbox controllers (XInput): A = Cross (confirms, as on European PSPs), B = Circle, X = Square, Y = Triangle,
+  Start = START, Back = SELECT, LB/LT = L, RB/RT = R, d-pad, left stick = the PSP's stick. Unplugged
+  controller slots are checked once a second instead of every frame. Test switch --xpad "a@28,start@45"
+  feeds a made-up controller through the same mapping.
