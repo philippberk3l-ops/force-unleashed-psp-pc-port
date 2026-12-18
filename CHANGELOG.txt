@@ -13,3 +13,11 @@ Force Unleashed PC - changes
   Start = START, Back = SELECT, LB/LT = L, RB/RT = R, d-pad, left stick = the PSP's stick. Unplugged
   controller slots are checked once a second instead of every frame. Test switch --xpad "a@28,start@45"
   feeds a made-up controller through the same mapping.
+
+Unreleased
+- Disc patches: --discpatch FILE replaces bytes of the disc as the game reads them. tools/restore_cut.py
+  makes a patch from your own ISO (no game data is shipped).
+- Cut content: "python -I tools/restore_cut.py GAME.iso asajj-deathstar.tfup asajj-deathstar" brings back
+  the cut Asajj Ventress duel on the Death Star, in the place of the first Force Duel (Kento Nion).
+  Checked so far: the level loads and the boss bar reads "Asajj Ventress". The fight itself isn't seen
+  yet, because the port doesn't draw the 3D world in levels yet.

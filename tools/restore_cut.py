@@ -8,6 +8,10 @@ A SWAP is one of:
                   so it loads SOURCE's bytes under TARGET's name.
   level:KEY=OTHER the level list in levels.ini (every copy on the disc) sends the level
                   KEY to the settings of level OTHER.
+  asajj-deathstar the cut Asajj Ventress duel on the Death Star, in the place of the
+                  first Force Duel (Kento Nion): its gameplay layer RDSFD_003_AV, with the
+                  Death Star duel's settings and the Jedi Temple Asajj duel's model and
+                  sound lists. Tested: the level loads and the boss bar reads Asajj Ventress.
 The patch holds only directory entries and 2-byte level-list links, never game data.
 Run the game with --discpatch OUT.tfup.
 """
@@ -97,6 +101,16 @@ def bni_level_nodes(data):
     return out
 
 
+PRESETS = {
+    "asajj-deathstar": [
+        "level:RDS66FD_001_FC=RDSFD_001_CD",
+        "RDSFD_001_CD.lv3.bni=RDSFD_003_AV.lv3.bni",
+        "RDS66FD_001_FC.model.bni=RJTFD_001_AV.model.bni",
+        "RDS66FD_001_FC.sound.bni=RJTFD_001_AV.sound.bni",
+    ],
+}
+
+
 def main():
     if len(sys.argv) < 4:
         sys.exit(__doc__)
@@ -106,7 +120,10 @@ def main():
         d = rkv_dir(read, base)
         patches = []
         copies = None
-        for swap in sys.argv[3:]:
+        args = []
+        for a in sys.argv[3:]:
+            args += PRESETS.get(a.lower(), [a])
+        for swap in args:
             if swap.startswith("level:"):
                 key, other = swap[6:].split("=", 1)
                 copies = copies or level_links(read, base, d)
