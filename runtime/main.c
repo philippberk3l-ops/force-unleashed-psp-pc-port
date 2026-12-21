@@ -15,6 +15,10 @@ extern const ModuleDesc g_module;
 u8 *MEM;
 char g_exe_dir[MAX_PATH];
 static FILE *g_log;
+#ifndef PORT_VERSION
+#define PORT_VERSION "dev"
+#endif
+const char g_port_version[] = PORT_VERSION;
 
 void rt_log(const char *fmt, ...)
 {
@@ -27,6 +31,7 @@ void rt_log(const char *fmt, ...)
         char p[MAX_PATH];
         snprintf(p, sizeof p, "%s\\native_log.txt", g_exe_dir);
         g_log = fopen(p, "w");
+        if (g_log) fprintf(g_log, "Star Wars: The Force Unleashed - PC %s\n", PORT_VERSION);
     }
     if (g_log) { fputs(buf, g_log); fputc('\n', g_log); fflush(g_log); }
     fputs(buf, stderr); fputc('\n', stderr);

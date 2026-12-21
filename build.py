@@ -31,13 +31,39 @@ STAMP = os.path.join(BUILD, "stamp.txt")
 LEARN_CODE = 76                       # the game closed because it found code that wasn't translated yet
 BELOW_NORMAL = 0x4000 if os.name == "nt" else 0   # compiling doesn't slow the PC down
 
-CFLAGS = ["-target", "x86_64-windows-gnu", "-march=x86_64_v3", "-O2", "-fwrapv", "-fno-strict-aliasing",
+def has_avx2():
+    """True when the processor runs AVX2 code (Intel 4th generation / 2013 on, AMD 2015 on, every Ryzen)."""
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
+    except Exception:
+        return True
+
+
+# Processors without AVX2 get code for any 64-bit processor, built in a folder of its own
+# (NATIVE_CPU=baseline or =v3, or --cpu, chooses by hand).
+CPU = os.environ.get("NATIVE_CPU") or ("v3" if has_avx2() else "baseline")
+for _i, _a in enumerate(sys.argv):
+    if _a == "--cpu" and _i + 1 < len(sys.argv):
+        CPU = sys.argv[_i + 1]
+MARCH = "-march=x86_64_v3" if CPU == "v3" else "-march=x86_64"
+if CPU != "v3":
+    BUILD = BUILD + "_x64"
+    STAMP = os.path.join(BUILD, "stamp.txt")
+
+CFLAGS = ["-target", "x86_64-windows-gnu", MARCH, "-O2", "-fwrapv", "-fno-strict-aliasing",
           "-gline-tables-only", "-I", RUNTIME, "-Wno-everything"]
-RUNTIME_FLAGS = CFLAGS[:-1] + ["-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
+try:
+    VERSION = open(os.path.join(HERE, "VERSION.txt"), encoding="ascii").read().strip()
+except OSError:
+    VERSION = "dev"
+RUNTIME_FLAGS = CFLAGS[:-1] + [f'-DPORT_VERSION="{VERSION}"', "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable",
                                "-Wno-missing-braces"]
 # the ATRAC3plus decoder (movie sound): PPSSPP's standalone copy of FFmpeg's, C++ (runtime/at3)
 AT3 = os.path.join(RUNTIME, "at3")
-CXXFLAGS = ["-target", "x86_64-windows-gnu", "-march=x86_64_v3", "-O2", "-fno-exceptions", "-fno-rtti",
+CXXFLAGS = ["-target", "x86_64-windows-gnu", MARCH, "-O2", "-fno-exceptions", "-fno-rtti",
             "-I", AT3, "-I", os.path.join(AT3, "shim"), "-w"]
 LIBS = ["-lwinmm", "-lgdi32", "-luser32", "-ld3d11", "-ld3dcompiler_47", "-ldxguid", "-lmfplat", "-lmfuuid", "-lole32"]
 
@@ -67,8 +93,8 @@ def fingerprint(iso):
     """Everything the build depends on: when none of it changed, there is nothing to do."""
     h = hashlib.sha1()
     st = os.stat(iso)
-    h.update(f"{os.path.basename(iso)} {st.st_size} {int(st.st_mtime)}".encode())
-    for p in [os.path.join(HERE, "psp2c.py"), LEARNED, *sorted(glob.glob(os.path.join(RUNTIME, "**", "*"), recursive=True))]:
+    h.update(f"{os.path.basename(iso)} {st.st_size} {int(st.st_mtime)} {CPU}".encode())
+    for p in [os.path.join(HERE, "psp2c.py"), os.path.join(HERE, "VERSION.txt"), LEARNED, *sorted(glob.glob(os.path.join(RUNTIME, "**", "*"), recursive=True))]:
         try:
             with open(p, "rb") as f:
                 h.update(os.path.basename(p).encode() + b"\0" + f.read())
@@ -120,9 +146,11 @@ def build(clean=False):
         pass
     zig = find_zig()
     t0 = time.time()
+    if CPU != "v3":
+        print("This build runs on any 64-bit processor (no AVX2: " + ("chosen" if os.environ.get("NATIVE_CPU") or "--cpu" in sys.argv else "this PC has none") + ").")
     print("1/3 Translating the game's code to C...")
     translate(iso)
-    headers = glob.glob(os.path.join(RUNTIME, "*.h")) + glob.glob(os.path.join(RUNTIME, "*.inc"))
+    headers = glob.glob(os.path.join(RUNTIME, "*.h")) + glob.glob(os.path.join(RUNTIME, "*.inc")) + [os.path.join(HERE, "VERSION.txt")]
     jobs = []
     for src in sorted(glob.glob(os.path.join(RECOMP, "*.c"))):
         obj = os.path.join(BUILD, os.path.basename(src)[:-2] + ".o")
@@ -189,6 +217,10 @@ def build(clean=False):
         return False
     with open(STAMP, "w", encoding="ascii") as f:
         f.write(fp + "\n")
+    # the exe now comes from this folder: the other processor build has to link again next time
+    other = os.path.join(GAME, "ForceUnleashedPC_build" + ("_x64" if CPU == "v3" else ""), "stamp.txt")
+    if os.path.isfile(other):
+        os.remove(other)
     print(f"Build ready in {time.time() - t0:.0f} s: {EXE}")
     return True
 
@@ -211,6 +243,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", action="store_true", help="play after building; rebuild when new code is found")
     ap.add_argument("--clean", action="store_true", help="rebuild everything")
+    ap.add_argument("--cpu", choices=["v3", "baseline"], help="v3: processors with AVX2 (faster); baseline: any 64-bit "
+                    "processor. Default: what this PC has")
     a = ap.parse_args()
     if not build(a.clean):
         sys.exit(1)

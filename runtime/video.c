@@ -65,7 +65,9 @@ void video_init(void)
     RECT r = {0, 0, 480 * 2, 272 * 2};
     if (g_set.scale >= 3) { r.right = 480 * 3; r.bottom = 272 * 3; }
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    g_hwnd = CreateWindowA("ForceUnleashedPC", "Star Wars: The Force Unleashed - PC", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    extern const char g_port_version[];
+    char title[96]; snprintf(title, sizeof title, "Star Wars: The Force Unleashed - PC %s", g_port_version);
+    g_hwnd = CreateWindowA("ForceUnleashedPC", title, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     g_conv = calloc(512 * 512, 4);
     if (g_set.fullscreen) toggle_fullscreen();
@@ -292,7 +294,7 @@ static void bug_report_key(void)
         snprintf(shot, sizeof shot, "%s.bmp", base);
         video_screenshot(shot);
         ge_bug_report(base);
-        SetWindowTextA(g_hwnd, "Star Wars: The Force Unleashed - PC  (bug report saved)");
+        { extern const char g_port_version[]; char t[128]; snprintf(t, sizeof t, "Star Wars: The Force Unleashed - PC %s  (bug report saved)", g_port_version); SetWindowTextA(g_hwnd, t); }
     }
     was_down = down;
 }

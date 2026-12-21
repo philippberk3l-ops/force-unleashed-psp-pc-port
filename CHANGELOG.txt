@@ -1,6 +1,11 @@
 Force Unleashed PC - changes
 
-Unreleased
+0.2.0 (21 December 2026)
+- The version shows in the window title and on the first line of native_log.txt.
+- Processors without AVX2 (before Intel's 4th generation / AMD 2015): the build sees this and makes code
+  for any 64-bit processor (its own build folder, ForceUnleashedPC_build_x64). build.py --cpu baseline or
+  --cpu v3 chooses by hand.
+- Menu text no longer draws as black boxes (it was the wrong replacement textures, see below).
 - Saves load: the game asks whether "SAVE" exists but saves into "SAVE00"; told no, it never loaded
   its profile (Continue Game: "Load Failed") and overwrote it with an empty one. A missing save folder
   is now looked up as a name prefix.
@@ -25,6 +30,11 @@ Unreleased
   tools/upscale_textures.py to build an optional pack from textures used by your own ISO.
 - User memory now follows the reserved 64 MB PSP-2000 map, so large campaign allocations fit.
 - Removed the old note claiming levels did not draw 3D; gameplay and the level renderer are present.
+- Disc patches: --discpatch FILE replaces bytes of the disc as the game reads them. tools/restore_cut.py
+  makes a patch from your own ISO (no game data is shipped).
+- Cut content: "python -I tools/restore_cut.py GAME.iso asajj-deathstar.tfup asajj-deathstar" brings back
+  the cut Asajj Ventress duel on the Death Star, in the place of the first Force Duel (Kento Nion).
+  Checked so far: the level loads and the boss bar reads "Asajj Ventress"; the fight itself isn't checked yet.
 
 0.1.0
 - First version: the PSP game (ULES00981) translated to C by static recompilation, with the runtime of the
@@ -39,11 +49,3 @@ Unreleased
   Start = START, Back = SELECT, LB/LT = L, RB/RT = R, d-pad, left stick = the PSP's stick. Unplugged
   controller slots are checked once a second instead of every frame. Test switch --xpad "a@28,start@45"
   feeds a made-up controller through the same mapping.
-
-Unreleased
-- Disc patches: --discpatch FILE replaces bytes of the disc as the game reads them. tools/restore_cut.py
-  makes a patch from your own ISO (no game data is shipped).
-- Cut content: "python -I tools/restore_cut.py GAME.iso asajj-deathstar.tfup asajj-deathstar" brings back
-  the cut Asajj Ventress duel on the Death Star, in the place of the first Force Duel (Kento Nion).
-  Checked so far: the level loads and the boss bar reads "Asajj Ventress". The fight itself isn't seen
-  yet, because the port doesn't draw the 3D world in levels yet.

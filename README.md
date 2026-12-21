@@ -53,6 +53,10 @@ python ForceUnleashedPC_update\tools\upscale_textures.py --scale 2
 
 The tool writes 2x BMPs to `textures/`, where the runtime finds them on the next launch. Use `--scale 3` or `--scale 4` for larger replacements. Lanczos upscaling smooths the PSP source and does not invent new artwork detail; you can replace any BMP with your own enhanced image while keeping its filename. Texture dumps and packs stay beside your game and are made from your own ISO.
 
+## Older processors
+
+Processors without AVX2 (Intel Core before the 4th generation, AMD before 2015) get a build for any 64-bit processor automatically. `build.py --cpu baseline` or `--cpu v3` chooses by hand.
+
 ## Credits
 
 - The start menu's layout (side bar, LAUNCH button, controller hints) and the release layout (one exe to download, README.txt, CHANGELOG.txt and VERSION.txt beside it) and the 0.x.y version

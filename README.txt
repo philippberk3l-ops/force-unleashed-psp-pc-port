@@ -40,3 +40,9 @@ LEGAL: not affiliated with, endorsed by or sponsored by Lucasfilm, LucasArts, Di
 Star Wars and all related names and marks belong to their owners. PSP is a trademark of Sony Interactive Entertainment.
 This release holds only original code (the launcher, the translator, the runtime and the start menu). It contains no
 game code, game data or assets. Provided as it is, with no warranty.
+
+OLDER PROCESSORS: processors without AVX2 (Intel Core before the 4th generation, 2013; AMD before 2015) get a
+build for any 64-bit processor by themselves; it is a little slower. To choose by hand:
+python ForceUnleashedPC_update\build.py --cpu baseline   (or --cpu v3 for AVX2)
+
+VERSION: in the window title and on the first line of native_log.txt. CHANGELOG.txt says what changed.
