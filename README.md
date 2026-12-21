@@ -36,7 +36,7 @@ The launcher builds the game and starts it, and builds again by itself whenever 
 - Keyboard, Xbox-style controllers (XInput), and PlayStation controllers read directly, no Steam needed: the DualSense (PS5, also the Edge) and the DualShock 4 (PS4), by USB or Bluetooth. Buttons map one to one: Cross, Circle, Square, Triangle; L1 or L2 = L; R1 or R2 = R; Options = START; Create/Share = SELECT; d-pad and left stick. On an Xbox pad: A = Cross, B = Circle, X = Square, Y = Triangle, LB/LT = L, RB/RT = R, Start = START, Back = SELECT.
 - Low-latency input polling and an unqueued Direct3D present path.
 - Up to 4 times the PSP's resolution, 16:9 widescreen, smooth textures and full screen. Drawn with Direct3D 11 WARP on the processor, never on the graphics card.
-- Optional local high-resolution texture replacements. The port reads 24-bit or 32-bit BMPs from `textures/` next to the game. The files are matched to textures from your own ISO and are not included here.
+- Optional local high-resolution texture replacements. The port reads 24-bit or 32-bit BMPs from `textures/` next to the game. Each file is named after a fingerprint of the original texture's pixels, so it only replaces that exact texture. The files are made from your own ISO and are not included here.
 - The game's movies with their sound.
 - F12 saves a bug report (a screenshot, every picture buffer and the list of what was drawn) into `bug_reports`.
 

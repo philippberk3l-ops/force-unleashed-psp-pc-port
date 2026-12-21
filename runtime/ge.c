@@ -315,19 +315,37 @@ static u64 texture_key(u32 addr, int fmt, int w, int h, int swz, u64 clut)
     return key;
 }
 
-static void texture_asset_name(char *name, size_t cap, u32 addr, int fmt, int w, int h, int swz)
+/* A replacement file is named after the texture's decoded pixels, not its address: the game
+   loads different textures to the same address (each character on the Force Unleashed menu
+   reuses the last one's memory), and address-named files put one character's textures on
+   another (Anakin drawn with the Apprentice's). */
+static u64 texture_pixels_hash(const u32 *px, int w, int h)
 {
-    snprintf(name, cap, "tex_%08X_f%d_%dx%d_s%d.bmp", guest_addr(addr), fmt, w, h, swz);
+    u64 hh = 0xCBF29CE484222325ull;
+    for (size_t i = 0, n = (size_t)w * h; i < n; i++) { hh ^= px[i]; hh *= 0x100000001B3ull; }
+    return hh;
+}
+
+static void texture_asset_name(char *name, size_t cap, const u32 *px, int fmt, int w, int h)
+{
+    snprintf(name, cap, "tex_%016llX_f%d_%dx%d.bmp", (unsigned long long)texture_pixels_hash(px, w, h), fmt, w, h);
 }
 
 /* Optional replacement files are ordinary 24-bit or 32-bit BMPs, named from the
    PSP texture address and source format/size. Their own dimensions may be larger. */
-static u32 *texture_override(u32 addr, int fmt, int w, int h, int swz, int *outw, int *outh)
+static u32 *texture_override(u32 addr, int fmt, int w, int h, const u32 *px0, int *outw, int *outh)
 {
     /* Render targets are live images, not art assets; replacing them freezes the frame. */
     if ((guest_addr(addr) & 0x1F000000u) == 0x04000000u) return NULL;
     char name[96], path[MAX_PATH + 128];
-    texture_asset_name(name, sizeof name, addr, fmt, w, h, swz);
+    static int have_dir = -1;
+    if (have_dir < 0) {
+        snprintf(path, sizeof path, "%s\\textures", g_exe_dir);
+        DWORD at = GetFileAttributesA(path);
+        have_dir = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
+    }
+    if (!have_dir) return NULL;
+    texture_asset_name(name, sizeof name, px0, fmt, w, h);
     snprintf(path, sizeof path, "%s\\textures\\%s", g_exe_dir, name);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
@@ -384,7 +402,7 @@ static void dump_texture_if_requested(u32 addr, int fmt, int w, int h, int swz, 
         dumped[ndump++] = key;
     } else if (naddr >= 4) return;
     char name[96], path[MAX_PATH + 128];
-    texture_asset_name(name, sizeof name, addr, fmt, w, h, swz);
+    texture_asset_name(name, sizeof name, px, fmt, w, h);
     if (!strcmp(want, "all")) {
         snprintf(path, sizeof path, "%s\\textures_dump\\%s", g_exe_dir, name);
         char dir[MAX_PATH + 32]; snprintf(dir, sizeof dir, "%s\\textures_dump", g_exe_dir); CreateDirectoryA(dir, NULL);
@@ -661,7 +679,7 @@ static TexEntry *get_texture_inner(void)
 decoded:
     dump_texture_if_requested(addr, fmt, w, h, swz, slot->px);
     int ow = w, oh = h;
-    u32 *replacement = texture_override(addr, fmt, w, h, swz, &ow, &oh);
+    u32 *replacement = texture_override(addr, fmt, w, h, slot->px, &ow, &oh);
     if (replacement) {
         free(slot->px); slot->px = replacement; slot->texw = ow; slot->texh = oh;
         rt_log("HD texture: %08X f%d %dx%d -> %dx%d", guest_addr(addr), fmt, w, h, ow, oh);
