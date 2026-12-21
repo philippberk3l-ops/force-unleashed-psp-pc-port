@@ -153,6 +153,7 @@ static int gd_init(void)
         ID3D11Device_CreateSamplerState(g_dev, &s, &g_samp[i]);
     }
     g_gd_thread = GetCurrentThreadId();
+    { void prof_start(void); prof_start(); }
     rt_log("GE: drawing with Direct3D 11 %s", warp ? "WARP (software)" : "hardware acceleration");
     return 1;
 }

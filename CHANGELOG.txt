@@ -1,6 +1,13 @@
 Force Unleashed PC - changes
 
 Unreleased
+- Levels run at 25-30 frames per second instead of 12 (scale 1). A screen copy the game samples as a
+  512x512 texture made Direct3D finish all drawing and copy two effect buffers back 16 times a frame;
+  its height is now taken as the screen's. Draws with the same state are sent to Direct3D together.
+- Triangles reaching outside the PSP's 4096x4096 drawing space are skipped, as on the PSP.
+- Texture replacements are matched by the texture's pixels, not its address (Anakin drew with other
+  characters' textures).
+- NATIVE_PROFILE=1 samples where the game thread spends its time and writes it to the log.
 - PlayStation controllers without Steam: DualSense (PS5, Edge) and DualShock 4 (PS4), USB or Bluetooth,
   read through Windows HID. Cross/Circle/Square/Triangle map one to one, L1/L2 = L, R1/R2 = R,
   Options = START, Create/Share = SELECT. --padtest checks the report parser.

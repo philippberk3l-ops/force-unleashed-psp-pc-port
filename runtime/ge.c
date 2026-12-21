@@ -120,6 +120,7 @@ static void target_to_vram(Target *t)
     u64 t0 = now_us();
     gd_target_download(t->gd, t->color);
     g_perf_down_us += now_us() - t0; g_perf_downs++;
+    { void prof_readback(void *who, u32 addr, int fmt); prof_readback(__builtin_return_address(0), t->addr, t->fmt); }
     int s = t->s, h = s >> 1, W = t->w * s, bpp = bpp_of_fb(t->fmt);
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
@@ -585,6 +586,7 @@ static TexEntry *get_texture(void)
     u64 key = texture_key(addr, fmt, w, h, swz, clut);
     u32 bytes = texture_bytes(fmt, w, h, bufw);
     int framebuffer = (addr & 0x1F000000u) == 0x04000000u;
+    if (framebuffer && bufw >= 480 && h > 272 && fmt < 8 && !getenv("NATIVE_FULL_TEX_RANGE")) bytes = texture_bytes(fmt, w, 272, bufw);   /* see get_texture_inner */
     if (!texture_cache_safe() && g_last_tex.entry && g_last_tex.entry->px && g_last_tex.entry->key == key &&
         g_last_tex.entry->w == w && g_last_tex.entry->h == h && g_last_tex.entry->seen_list == g_list_serial &&
         g_last_tex.entry->bufw == bufw && g_last_tex.entry->seen_epoch == g_mem_epoch &&
@@ -621,8 +623,16 @@ static TexEntry *get_texture_inner(void)
     if (!bufw) bufw = w;
     u32 bytes = texture_bytes(fmt, w, h, bufw);
     /* a texture inside a framebuffer the GE draws to: bring VRAM up to date first */
-    if ((addr & 0x1F000000u) == 0x04000000u) sync_targets_overlapping(addr, addr + bytes, 1);
-    u64 target_sig = texture_target_signature(addr, bytes);
+    /* A texture in VRAM as wide as the screen is a copy of the screen: the game declares it
+       512x512 but uses the top 272 rows. The rows below run into the effect buffers stored
+       after it (04154000, 04164000 here); counted as read, each use made Direct3D finish all
+       queued drawing and copy those buffers back, 16 times a frame (as PPSSPP does, the
+       height is taken as at most the screen's). */
+    u32 vram_bytes = bytes;
+    if ((addr & 0x1F000000u) == 0x04000000u && bufw >= 480 && h > 272 && fmt < 8 && !getenv("NATIVE_FULL_TEX_RANGE"))
+        vram_bytes = texture_bytes(fmt, w, 272, bufw);
+    if ((addr & 0x1F000000u) == 0x04000000u) sync_targets_overlapping(addr, addr + vram_bytes, 1);
+    u64 target_sig = texture_target_signature(addr, vram_bytes);
     u64 key = texture_key(addr, fmt, w, h, swz, g_clut_hash + cmd[0xC5]);   /* palette is part of the texture */
     TexEntry *set = &g_tex[((key ^ (key >> 23) ^ (key >> 41)) % TEX_SETS) * TEX_WAYS];
     TexEntry *slot = NULL;
@@ -1274,7 +1284,15 @@ static void ge_flush_r(int why) { if (g_njobs) g_flush_why[why]++; ge_flush(); }
 static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int through)
 {
     if (g_gd) {
-        if (g_state_dirty) { gd_submit(); g_gb_state = R; g_state_dirty = 0; }
+        if (g_state_dirty) {
+            /* A primitive whose state equals the waiting batch's joins it instead of being its
+               own Direct3D draw: WARP does most of its work inside each draw call, on this
+               thread. Clears and draws reading their own target never join. NATIVE_NO_MERGE=1
+               turns it off. */
+            static int merge = -1; if (merge < 0) merge = getenv("NATIVE_NO_MERGE") == NULL;
+            if (!merge || R.clear || (R.tex_on && R.tex_rt == R.t) || memcmp(&R, &g_gb_state, sizeof R)) { gd_submit(); g_gb_state = R; }
+            g_state_dirty = 0;
+        }
         R.t->write_version = ++g_target_write_clock;
         R.t->queued = 1;
         if (!through || (R.tex_on && !R.tex_rt)) R.t->not_post = 1;
@@ -1316,6 +1334,7 @@ static void raster_threads_start(void)
 
 
 
+u64 g_range_culled;
 /* Clip a triangle against the near plane (z > -w) in clip space. */
 static int clip_near(const Vtx *in, int n, Vtx *out)
 {
@@ -1350,6 +1369,17 @@ static void tri3d(Vtx a, Vtx b, Vtx c, int through)
     if (a.z < -a.w || b.z < -b.w || c.z < -c.w) n = clip_near(in, 3, poly);
     else memcpy(poly, in, sizeof in);
     for (int i = 0; i < n; i++) if (!to_screen(&poly[i], R.s)) { if (g_ge_dump && ge_dumping()) rt_log("   triangle dropped: w %.3f after clipping", poly[i].w); return; }
+    /* The PSP draws in a 4096x4096 space (screen offset included) and drops a whole primitive
+       that reaches outside it. Drawn anyway, slivers clipped close to the camera became
+       triangles many screens wide: full-screen overdraw, the main cost in levels. */
+    static int no_range = -1; if (no_range < 0) no_range = getenv("NATIVE_NO_RANGE_CULL") != NULL;
+    if (!no_range) {
+        float ox = (float)(cmd[0x4C] & 0xFFFF) / 16.0f, oy = (float)(cmd[0x4D] & 0xFFFF) / 16.0f, is = 1.0f / (float)R.s;
+        for (int i = 0; i < n; i++) {
+            float px = poly[i].x * is + ox, py = poly[i].y * is + oy;
+            if (px < 0 || px >= 4096 || py < 0 || py >= 4096) { g_range_culled++; return; }
+        }
+    }
     for (int i = 1; i + 1 < n; i++) enqueue(0, &poly[0], &poly[i], &poly[i + 1], 0);
 }
 

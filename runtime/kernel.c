@@ -86,6 +86,7 @@ static void perf_report(void)
     { extern void gd_area_report(double); gd_area_report(sec); }
     { extern u64 g_gd_snaps, g_gd_batches, g_gd_zout, g_gd_present_us; rt_log("draw: %.0f batches/s, %.0f target copies/s, %.0f vertices outside the depth range/s, window handover %.0f ms/s", g_gd_batches / sec, g_gd_snaps / sec, g_gd_zout / sec, g_gd_present_us / 1000.0 / sec); g_gd_snaps = g_gd_batches = g_gd_zout = g_gd_present_us = 0;
       extern u64 g_perf_down_us, g_perf_downs, g_perf_newrt_us, g_perf_newrts, g_perf_submit_us;
+      { extern u64 g_range_culled; rt_log("GE: %.0f triangles/s outside the PSP drawing range skipped", g_range_culled / sec); g_range_culled = 0; }
       rt_log("GE time: submit %.0f ms/s, read back %.0f ms/s (%.0f/s), new targets %.0f ms/s (%.0f/s)", g_perf_submit_us / 1000.0 / sec, g_perf_down_us / 1000.0 / sec, g_perf_downs / sec, g_perf_newrt_us / 1000.0 / sec, g_perf_newrts / sec);
       g_perf_down_us = g_perf_downs = g_perf_newrt_us = g_perf_newrts = g_perf_submit_us = 0; }
     { extern u64 g_snd_blocks; extern int g_snd_peak; rt_log("sound: %.0f blocks/s, loudest %d", g_snd_blocks / sec, g_snd_peak); g_snd_blocks = 0; g_snd_peak = 0; }
