@@ -206,6 +206,9 @@ static Target *get_target(u32 addr, int stride, int fmt)
     if (t && t->stride == stride && t->fmt == fmt && t->s == want) { t->last_used = g_frame; return t; }
     ge_flush_r(3);                                  /* queued draws may still use the target being replaced */
     u64 nt0 = now_us();
+    /* The target changes its format or size and is loaded again from VRAM below: what was drawn into
+       it has to be there first. Without this the glow pass lost the first of its eight strips. */
+    if (t) target_to_vram(t);
     if (!t) {
         Target *old = NULL;
         for (int i = 0; i < MAX_TARGETS; i++) {
@@ -218,7 +221,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     if (t->gd) gd_target_free(t->gd);
     memset(t, 0, sizeof *t);
     t->addr = addr; t->stride = stride ? stride : 512; t->fmt = fmt; t->s = want;
-    if (want != g_set.scale) { t->post_draws = post_draws; t->not_post = not_post; }
+    t->post_draws = post_draws; t->not_post = not_post;     /* a new format is still the same effect buffer */
     t->w = t->stride > 512 ? 512 : t->stride;
     if (t->w > 480) t->w = 480;
     t->h = t->stride >= 480 ? 272 : t->stride;
@@ -971,6 +974,7 @@ static void blend_factor(int k, int is_src, const int *s, const int *d, u32 fix,
 typedef struct {
     Target *t;
     int s, clear, clear_bits;
+    int tex_vram;       /* the texture is video memory read in another format (one colour channel as palette indices, depth) */
     int tex_on, tex_w, tex_h, uv_w, uv_h, tex_linear, clamp_u, clamp_v, tfunc, talpha, tdouble;
     u32 *tex;
     float tenv[3];
@@ -1296,7 +1300,7 @@ static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int thro
         }
         R.t->write_version = ++g_target_write_clock;
         R.t->queued = 1;
-        if (!through || (R.tex_on && !R.tex_rt)) R.t->not_post = 1;
+        if (!through || (R.tex_on && !R.tex_rt && !R.tex_vram)) R.t->not_post = 1;
         else if (R.tex_rt) R.t->post_draws++;
         if (kind == 0) gd_add_triangle(a, b, c, through); else gd_add_sprite(a, b, through);
         return;
@@ -1471,7 +1475,9 @@ static void setup_raster(void)
             R.uv_w = te->w; R.uv_h = te->h;     /* through-mode texel coordinates count the game's own texels, not an HD replacement's */
             if (g_gd) { if (!te->gd) te->gd = gd_tex_new(te->texw, te->texh, te->px); R.gd_tex = te->gd; }
         }
+        R.tex_vram = !R.tex_rt && (cmd[0xA8] & 0x0F0000u) == 0x040000u;
         R.tex_linear = g_set.smooth ? 1 : ((cmd[0xC6] >> 8) & 1);
+        if (R.tex_vram) R.tex_linear = 0;       /* data, not a picture: blending neighbours mixes different channels */
         R.clamp_u = cmd[0xC7] & 1; R.clamp_v = (cmd[0xC7] >> 8) & 1;
         R.tfunc = cmd[0xC9] & 7; R.talpha = (cmd[0xC9] >> 8) & 1; R.tdouble = (cmd[0xC9] >> 16) & 1;
         u32 e = cmd[0xCA];
@@ -1535,6 +1541,8 @@ static void do_prim(u32 data)
                R.blend_on, cmd[0xDF],
                f24(cmd[0x42]), f24(cmd[0x43]), f24(cmd[0x45]), f24(cmd[0x46]),
                (cmd[0x4C] & 0xFFFF) / 16.0, (cmd[0x4D] & 0xFFFF) / 16.0);
+        rt_log("   depth buffer %06X/%d clear bits %d scissor %d,%d..%d,%d tex min/mag %06X scale %d",
+               cmd[0x9E] & 0xFFFFFF, cmd[0x9F] & 0x7FF, R.clear_bits, R.sx0, R.sy0, R.sx1, R.sy1, cmd[0xC6] & 0xFFFFFF, R.s);
         rt_log("   state: stencil %d func %06X ops %06X | amaskw %02X rgbmask %06X | atest %d %06X | z %d func %d zwrite %d | fog %d | tfunc %d talpha %d | fix %06X %06X | mat %06X amb %08X | depal %d",
                cmd[0x24] & 1, cmd[0xDC] & 0xFFFFFF, cmd[0xDD] & 0xFFFFFF, cmd[0xE9] & 255, cmd[0xE8] & 0xFFFFFF,
                cmd[0x22] & 1, cmd[0xDB] & 0xFFFFFF, cmd[0x23] & 1, cmd[0xDE] & 7, !(cmd[0xE7] & 1), cmd[0x1F] & 1,

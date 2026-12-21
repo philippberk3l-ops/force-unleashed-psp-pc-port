@@ -10,6 +10,10 @@ Force Unleashed PC - changes
   of plain 32-bit BMPs), so the minimap was white, the shadow a dark square and text had black boxes.
   Packs made before this: delete textures/ and run the tool again. 2D drawing with bigger replacements
   also uses the right part of the texture. The tool can use an ONNX upscaling model (--model, untested).
+- The glow in Anakin's and Obi-Wan's missions no longer draws vertical stripes and a bright left edge.
+  When the glow buffer changed size or format, the drawing not yet copied to video memory was lost; and
+  the pass that picks one colour channel out of it read other channels above PSP resolution.
+- NATIVE_HIDDEN=1 runs a test without a window on the screen.
 - NATIVE_GEDUMP_AT=SECONDS logs the draw calls at that moment (test runs).
 - Saves load: the game asks whether "SAVE" exists but saves into "SAVE00"; told no, it never loaded
   its profile (Continue Game: "Load Failed") and overwrote it with an empty one. A missing save folder

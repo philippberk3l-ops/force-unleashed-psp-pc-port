@@ -75,7 +75,12 @@ static const char *g_gd_hlsl =
 "  PO o; float4 c = saturate(i.c);\n"
 "  if (m1.w) { o.c0 = c; o.c1 = c; return o; }\n"
 "  if (m0.x) {\n"
-"    float4 t = tx.Sample(sm, i.t.xy * uvxf.xy + uvxf.zw);\n"
+/* video memory read as data (fogc.w: the picture's scale): every pixel of a PSP pixel's block
+   reads the texel the PSP read at its centre. Read in between, a pass that steps 4 bytes per
+   pixel to pick one colour channel hits two others in turn: vertical stripes. */
+"    float2 uv = i.t.xy;\n"
+"    if (fogc.w > 0) { float2 d = (floor(i.p.xy / fogc.w) + 0.5) * fogc.w - i.p.xy; uv += ddx(i.t.xy) * d.x + ddy(i.t.xy) * d.y + tenv.w; }\n"
+"    float4 t = tx.Sample(sm, uv * uvxf.xy + uvxf.zw);\n"
 "    if (m3.x) t = depal(t);\n"
 "    float3 o;\n"
 "    if (m0.y == 0) o = c.rgb * t.rgb;\n"
@@ -412,6 +417,7 @@ static void gd_submit_(void)
     int st_alpha = !Q->clear && Q->stencil_on && (Q->szpass == 1 || Q->szpass == 2) && (Q->amaskw >> 24) != 255;
     if (st_alpha) { k.m2[2] = 1; k.m2[3] = Q->szpass == 2 ? Q->sref : 0; }
     for (int i = 0; i < 3; i++) { k.tenv[i] = Q->tenv[i] / 255.0f; k.fogc[i] = Q->fogc[i] / 255.0f; }
+    if (Q->tex_on && Q->tex_vram) { k.fogc[3] = (float)Q->s; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
     if (Q->tex_on && Q->tex_rt && Q->depal) { k.m3[0] = 1; k.m3[1] = Q->dp_shift; k.m3[2] = Q->dp_mask; k.m3[3] = Q->dp_start | Q->tex_rt->fmt << 8; }
     k.uvxf[0] = Q->uvxf[0]; k.uvxf[1] = Q->uvxf[1]; k.uvxf[2] = Q->uvxf[2]; k.uvxf[3] = Q->uvxf[3];
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
