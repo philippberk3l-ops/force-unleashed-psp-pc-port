@@ -407,6 +407,7 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
         if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) g_xinput = (XInputGetStateFn)GetProcAddress(m, "XInputGetState");
     }
+    { void pspad_read(u32 *, u8 *, u8 *, u8 *, u8 *); pspad_read(&b, lx, ly, rx, ry); }   /* DualSense / DualShock 4 */
     XPad fake;
     if (xpad_script(&fake)) { b |= map_xpad(&fake, lx, ly, rx, ry); *buttons = b; return; }
     if (g_xinput) {
