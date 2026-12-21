@@ -28,7 +28,8 @@ typedef struct {
     int m1[4];      /* fog_on, atest_on, afunc, clear */
     int m2[4];      /* aref, amask, stencil value into alpha (on, value) */
     float tenv[4], fogc[4], uvxf[4];
-    int m3[4];      /* palette lookup: on, shift, mask, start | target format << 8 */
+    int m3[4];      /* palette lookup: on (2: one byte of a 32-bit pixel), shift, mask, start | target format << 8 */
+    float ex[4];    /* texture width in texels */
 } GdConst;
 
 static DWORD g_gd_thread;
@@ -50,15 +51,16 @@ static u64 gd_now_us(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); 
 #define GD_VB_BYTES (8u << 20)
 
 static const char *g_gd_hlsl =
-"cbuffer C : register(b0) { int4 m0; int4 m1; int4 m2; float4 tenv; float4 fogc; float4 uvxf; int4 m3; };\n"
+"cbuffer C : register(b0) { int4 m0; int4 m1; int4 m2; float4 tenv; float4 fogc; float4 uvxf; int4 m3; float4 ex; };\n"
 "Texture2D tx : register(t0); SamplerState sm : register(s0); Texture2D pal : register(t1);\n"
 /* a render target read as palette indices: rebuild the PSP pixel value, then look it up */
-"float4 depal(float4 t) {\n"
+"float4 depal(float4 t, float u) {\n"
 "  int f = m3.w >> 8; uint v;\n"
 "  if (f == 3) { uint4 q = (uint4)round(t * 255); v = q.r | q.g << 8 | q.b << 16 | q.a << 24; }\n"
 "  else if (f == 0) { uint3 q = (uint3)round(t.rgb * float3(31, 63, 31)); v = q.r | q.g << 5 | q.b << 11; }\n"
 "  else if (f == 1) { uint4 q = (uint4)round(t * float4(31, 31, 31, 1)); v = q.r | q.g << 5 | q.b << 10 | q.a << 15; }\n"
 "  else { uint4 q = (uint4)round(t * 15); v = q.r | q.g << 4 | q.b << 8 | q.a << 12; }\n"
+"  if (m3.x == 2) v = (v >> (((uint)floor(u * ex.x) & 3) * 8)) & 255;\n"
 "  uint i = (((v >> (uint)m3.y) & (uint)m3.z) | ((uint)(m3.w & 31) << 4)) & 511;\n"
 "  return pal.Load(int3(i, 0, 0)); }\n"
 "struct VI { float4 p : POSITION; float4 c : COLOR; float3 t : TEXCOORD0; };\n"
@@ -81,7 +83,7 @@ static const char *g_gd_hlsl =
 "    float2 uv = i.t.xy;\n"
 "    if (fogc.w > 0) { float2 d = (floor(i.p.xy / fogc.w) + 0.5) * fogc.w - i.p.xy; uv += ddx(i.t.xy) * d.x + ddy(i.t.xy) * d.y + tenv.w; }\n"
 "    float4 t = tx.Sample(sm, uv * uvxf.xy + uvxf.zw);\n"
-"    if (m3.x) t = depal(t);\n"
+"    if (m3.x) t = depal(t, uv.x);\n"
 "    float3 o;\n"
 "    if (m0.y == 0) o = c.rgb * t.rgb;\n"
 "    else if (m0.y == 1) o = m0.z ? lerp(c.rgb, t.rgb, t.a) : t.rgb;\n"
@@ -417,8 +419,9 @@ static void gd_submit_(void)
     int st_alpha = !Q->clear && Q->stencil_on && (Q->szpass == 1 || Q->szpass == 2) && (Q->amaskw >> 24) != 255;
     if (st_alpha) { k.m2[2] = 1; k.m2[3] = Q->szpass == 2 ? Q->sref : 0; }
     for (int i = 0; i < 3; i++) { k.tenv[i] = Q->tenv[i] / 255.0f; k.fogc[i] = Q->fogc[i] / 255.0f; }
-    if (Q->tex_on && Q->tex_vram) { k.fogc[3] = (float)Q->s; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
-    if (Q->tex_on && Q->tex_rt && Q->depal) { k.m3[0] = 1; k.m3[1] = Q->dp_shift; k.m3[2] = Q->dp_mask; k.m3[3] = Q->dp_start | Q->tex_rt->fmt << 8; }
+    k.ex[0] = (float)Q->uv_w;
+    if (Q->tex_on && (Q->tex_vram || (Q->tex_rt && Q->depal == 2))) { k.fogc[3] = (float)Q->s; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
+    if (Q->tex_on && Q->tex_rt && Q->depal) { k.m3[0] = Q->depal; k.m3[1] = Q->dp_shift; k.m3[2] = Q->dp_mask; k.m3[3] = Q->dp_start | Q->tex_rt->fmt << 8; }
     k.uvxf[0] = Q->uvxf[0]; k.uvxf[1] = Q->uvxf[1]; k.uvxf[2] = Q->uvxf[2]; k.uvxf[3] = Q->uvxf[3];
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, &k, sizeof k);

@@ -68,7 +68,6 @@ void video_init(void)
     extern const char g_port_version[];
     char title[96]; snprintf(title, sizeof title, "Star Wars: The Force Unleashed - PC %s", g_port_version);
     g_hwnd = CreateWindowA("ForceUnleashedPC", title, WS_OVERLAPPEDWINDOW | (getenv("NATIVE_HIDDEN") ? 0 : WS_VISIBLE),      /* NATIVE_HIDDEN=1: test runs without a window on the screen */
-                          
                            CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     g_conv = calloc(512 * 512, 4);
     if (g_set.fullscreen) toggle_fullscreen();

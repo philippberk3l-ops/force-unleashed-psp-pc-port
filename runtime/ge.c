@@ -1417,6 +1417,7 @@ static Target *texture_target(float *uvxf, int *depal)
     /* a target read with 16- or 32-bit palette indices (colour filters): the lookup happens in
        the pixel shader, the picture stays in Direct3D */
     *depal = fmt == 6 || fmt == 7;
+    if (fmt == 5) *depal = 2;       /* bytes of a 32-bit target as indices: one colour channel (the glow pass) */
     if ((fmt > 3 && !*depal) || (cmd[0xC2] & 1)) return NULL;   /* other palette formats, compressed or swizzled */
     /* targets can overlap (two halves of one buffer): the one starting at the address wins */
     for (int pass = 0; pass < 2; pass++)
@@ -1424,10 +1425,11 @@ static Target *texture_target(float *uvxf, int *depal)
         Target *t = &g_rt[i];
         if (!t->color || !t->gd || addr < t->addr || addr >= t->addr + target_bytes(t)) continue;
         if (pass == 0 && addr != t->addr) continue;
-        if (bpp_of_fb(t->fmt) != (fmt == 3 || fmt == 7 ? 4 : 2) || bufw != t->stride) continue;
+        if (bpp_of_fb(t->fmt) != (fmt == 3 || fmt == 5 || fmt == 7 ? 4 : 2) || bufw != (fmt == 5 ? t->stride * 4 : t->stride)) continue;
         u32 px = (addr - t->addr) / (u32)bpp_of_fb(t->fmt);
         int ox = (int)(px % (u32)t->stride), oy = (int)(px / (u32)t->stride);
         int tw = 1 << (cmd[0xB8] & 15), th = 1 << ((cmd[0xB8] >> 8) & 15);
+        if (fmt == 5) tw /= 4;                  /* four index texels per pixel */
         uvxf[0] = (float)tw / t->w; uvxf[1] = (float)th / t->h;
         uvxf[2] = (float)ox / t->w; uvxf[3] = (float)oy / t->h;
         if (t->checked != g_list_serial) { t->checked = g_list_serial; target_check(t); }
@@ -1459,7 +1461,7 @@ static void setup_raster(void)
             R.tex_rt = tt; R.tex = NULL;
             if (depal) {
                 u32 f = cmd[0xC5];
-                R.depal = 1; R.dp_shift = (f >> 2) & 31; R.dp_mask = (f >> 8) & 0xFF; R.dp_start = (f >> 16) & 31;
+                R.depal = depal; R.dp_shift = (f >> 2) & 31; R.dp_mask = (f >> 8) & 0xFF; R.dp_start = (f >> 16) & 31;
                 R.gd_pal = gd_palette();
                 { static int nl; if (getenv("NATIVE_LOG_TEX") && nl < 60) { nl++;
                     rt_log("depal: tex %08X fmt %d tgt %08X(fmt %d) -> draw %08X | shift %d mask %02X start %d clutfmt %d clut[0..3] %08X %08X %08X %08X clut[255] %08X | blend %d %d/%d eq %d fix %06X %06X tfunc %d talpha %d rgbmask %06X",
