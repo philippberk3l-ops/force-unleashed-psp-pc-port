@@ -314,8 +314,8 @@ static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, con
     o->z = z * w;
     o->w = w;
     o->r = colsrc->r; o->g = colsrc->g; o->b = colsrc->b; o->a = colsrc->a;
-    o->u = through && Q->tex_w ? v->u / Q->tex_w : v->u;
-    o->v = through && Q->tex_h ? v->v / Q->tex_h : v->v;
+    o->u = through && Q->uv_w ? v->u / Q->uv_w : v->u;
+    o->v = through && Q->uv_h ? v->v / Q->uv_h : v->v;
     o->fog = v->fog;
     o->pad = 0;
 }

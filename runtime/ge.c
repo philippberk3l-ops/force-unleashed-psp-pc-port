@@ -691,8 +691,9 @@ decoded:
     int ow = w, oh = h;
     u32 *replacement = texture_override(addr, fmt, w, h, slot->px, &ow, &oh);
     if (replacement) {
+        char nm[96]; texture_asset_name(nm, sizeof nm, slot->px, fmt, w, h);
         free(slot->px); slot->px = replacement; slot->texw = ow; slot->texh = oh;
-        rt_log("HD texture: %08X f%d %dx%d -> %dx%d", guest_addr(addr), fmt, w, h, ow, oh);
+        rt_log("HD texture: %08X f%d %dx%d -> %dx%d (%s)", guest_addr(addr), fmt, w, h, ow, oh, nm);
     }
     return slot;
 }
@@ -970,7 +971,7 @@ static void blend_factor(int k, int is_src, const int *s, const int *d, u32 fix,
 typedef struct {
     Target *t;
     int s, clear, clear_bits;
-    int tex_on, tex_w, tex_h, tex_linear, clamp_u, clamp_v, tfunc, talpha, tdouble;
+    int tex_on, tex_w, tex_h, uv_w, uv_h, tex_linear, clamp_u, clamp_v, tfunc, talpha, tdouble;
     u32 *tex;
     float tenv[3];
     int blend_on, bsrc, bdst, beq; u32 fixa, fixb;
@@ -1146,7 +1147,7 @@ static u64 draw_triangle(const Raster *Q, int band, int nb, Vtx a, Vtx b, Vtx c,
         uq[i] = v[i]->u * iw[i];
         vq[i] = v[i]->v * iw[i];
     }
-    float tw = through ? (float)Q->tex_w : 1.0f, th = through ? (float)Q->tex_h : 1.0f;
+    float tw = through ? (float)Q->uv_w : 1.0f, th = through ? (float)Q->uv_h : 1.0f;
     for (int y = miny; y <= maxy; y++) {
         if (((y >> 3) % nb) != band) continue;
         float py = y + 0.5f;
@@ -1180,7 +1181,7 @@ static u64 draw_sprite(const Raster *Q, int band, int nb, Vtx a, Vtx b, int thro
     float x0 = fminf(a.x, b.x), x1 = fmaxf(a.x, b.x), y0 = fminf(a.y, b.y), y1 = fmaxf(a.y, b.y);
     int ix0 = clampi((int)ceilf(x0 - 0.5f), Q->sx0, Q->sx1 + 1), ix1 = clampi((int)ceilf(x1 - 0.5f), Q->sx0, Q->sx1 + 1);
     int iy0 = clampi((int)ceilf(y0 - 0.5f), Q->sy0, Q->sy1 + 1), iy1 = clampi((int)ceilf(y1 - 0.5f), Q->sy0, Q->sy1 + 1);
-    float tw = through ? (float)Q->tex_w : 1.0f, th = through ? (float)Q->tex_h : 1.0f;
+    float tw = through ? (float)Q->uv_w : 1.0f, th = through ? (float)Q->uv_h : 1.0f;
     /* texture coordinates go from a to b, whichever corner each is */
     float ua = a.u, ub = b.u, va = a.v, vb = b.v;
     float dx = b.x - a.x, dy = b.y - a.y;
@@ -1463,9 +1464,11 @@ static void setup_raster(void)
                         cmd[0x21] & 1, cmd[0xDF] & 15, (cmd[0xDF] >> 4) & 15, (cmd[0xDF] >> 8) & 7, cmd[0xE0] & 0xFFFFFF, cmd[0xE1] & 0xFFFFFF, cmd[0xC9] & 7, (cmd[0xC9] >> 8) & 1, cmd[0xE8] & 0xFFFFFF); } }
             }
             R.tex_w = 1 << (cmd[0xB8] & 15); R.tex_h = 1 << ((cmd[0xB8] >> 8) & 15);
+            R.uv_w = R.tex_w; R.uv_h = R.tex_h;
         } else {
             TexEntry *te = get_texture();
             R.tex = te->px; R.tex_w = te->texw; R.tex_h = te->texh;
+            R.uv_w = te->w; R.uv_h = te->h;     /* through-mode texel coordinates count the game's own texels, not an HD replacement's */
             if (g_gd) { if (!te->gd) te->gd = gd_tex_new(te->texw, te->texh, te->px); R.gd_tex = te->gd; }
         }
         R.tex_linear = g_set.smooth ? 1 : ((cmd[0xC6] >> 8) & 1);
@@ -1740,6 +1743,11 @@ static void bug_report_done(void)
     g_bug_base[0] = 0; g_ge_dump = 0; g_ge_dump_len = 60;
 }
 void ge_run_pending(void) { g_frame++;
+    {   /* NATIVE_GEDUMP_AT=SECONDS: log the draws of 12 vblanks that many seconds after the start (test runs) */
+        static double at = -1; static u64 t0;
+        if (at < 0) { const char *e = getenv("NATIVE_GEDUMP_AT"); at = e ? atof(e) : 0; t0 = GetTickCount64(); }
+        if (at > 0 && GetTickCount64() - t0 >= (u64)(at * 1000)) { g_ge_dump = (int)g_frame + 1; g_ge_dump_len = 12; at = 0; rt_log("GE: logging the draws of vblanks %d..%d", g_ge_dump, g_ge_dump + 11); }
+    }
     if (g_bug_base[0] && g_frame >= (u64)g_ge_dump + g_ge_dump_len) bug_report_done(); if (g_ge_dump && g_frame % 300 == 0) rt_log("GE: frame %llu, %llu draws, %llu lists so far", (unsigned long long)g_frame, (unsigned long long)g_prims, (unsigned long long)g_lists_run); }
 
 void ge_init(void)
