@@ -1,6 +1,11 @@
 Force Unleashed PC - changes
 
 Unreleased
+- Saves load: the game asks whether "SAVE" exists but saves into "SAVE00"; told no, it never loaded
+  its profile (Continue Game: "Load Failed") and overwrote it with an empty one. A missing save folder
+  is now looked up as a name prefix.
+- tools/unlock_all.py switches on every unlockable item in your profile (the items the cheat codes
+  give), keeping a backup as PROFILE.PRO.bak.
 - Levels run at 25-30 frames per second instead of 12 (scale 1). A screen copy the game samples as a
   512x512 texture made Direct3D finish all drawing and copy two effect buffers back 16 times a frame;
   its height is now taken as the screen's. Draws with the same state are sent to Direct3D together.

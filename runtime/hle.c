@@ -352,7 +352,26 @@ static u32 sd_do(u32 prm)
             snprintf(d, sizeof d, "%s\\ForceUnleashedPC_saves\\PSP\\SAVEDATA\\%s%s", g_exe_dir, g, sn);
             snprintf(pat, sizeof pat, "%s\\*", d);
             u64 total = 0; int found = 0;
-            WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd);
+            WIN32_FIND_DATAA fd; HANDLE h;
+            /* The game asks about "SAVE" but saves into the first name of its list, "SAVE00".
+               Answered "no data", it never loaded its profile and wrote an empty one over it at
+               the next autosave. A missing folder is looked up as a name prefix. */
+            if (GetFileAttributesA(d) == INVALID_FILE_ATTRIBUTES) {
+                char pre[MAX_PATH];
+                snprintf(pre, sizeof pre, "%s*", d);
+                h = FindFirstFileA(pre, &fd);
+                if (h != INVALID_HANDLE_VALUE) {
+                    do if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                        char *slash = strrchr(d, '\\');
+                        if (slash) snprintf(slash + 1, sizeof d - (size_t)(slash + 1 - d), "%s", fd.cFileName);
+                        snprintf(pat, sizeof pat, "%s\\*", d);
+                        rt_log("save data sizes: using %s", fd.cFileName);
+                        break;
+                    } while (FindNextFileA(h, &fd));
+                    FindClose(h);
+                }
+            }
+            h = FindFirstFileA(pat, &fd);
             if (h != INVALID_HANDLE_VALUE) {
                 do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { found = 1; total += ((u64)fd.nFileSizeHigh << 32 | fd.nFileSizeLow); }
                 while (FindNextFileA(h, &fd));
