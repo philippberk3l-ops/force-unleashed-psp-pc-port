@@ -64,6 +64,7 @@ void settings_load(void)
         else if (!strcmp(line, "log_hle")) g_set.log_hle = n;
     }
     fclose(f);
+    if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 4 ? 4 : n; }   /* test runs */
 }
 
 /* ------------------------------------------------------------------ display */

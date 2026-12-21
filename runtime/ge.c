@@ -112,11 +112,14 @@ static u32 target_bytes(Target *t) { return (u32)(t->stride * t->h * bpp_of_fb(t
    scratch space while loading levels, so a flush of a stale copy corrupts its data. */
 static u64 vram_hash(Target *t);
 /* With Direct3D, drawing stays in Direct3D: VRAM is written when something reads it. */
+u64 g_perf_down_us, g_perf_downs, g_perf_newrt_us, g_perf_newrts, g_perf_submit_us;
 static void target_to_vram(Target *t)
 {
     if (!g_gd || !t->gd || !t->gpu_dirty) return;
     ge_flush_r(13);
+    u64 t0 = now_us();
     gd_target_download(t->gd, t->color);
+    g_perf_down_us += now_us() - t0; g_perf_downs++;
     int s = t->s, h = s >> 1, W = t->w * s, bpp = bpp_of_fb(t->fmt);
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
@@ -201,6 +204,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     }
     if (t && t->stride == stride && t->fmt == fmt && t->s == want) { t->last_used = g_frame; return t; }
     ge_flush_r(3);                                  /* queued draws may still use the target being replaced */
+    u64 nt0 = now_us();
     if (!t) {
         Target *old = NULL;
         for (int i = 0; i < MAX_TARGETS; i++) {
@@ -225,6 +229,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     if (g_gd) t->gd = gd_target_new(t->w * t->s, t->h * t->s);
     vram_to_target(t);
     t->last_used = g_frame;
+    g_perf_newrt_us += now_us() - nt0; g_perf_newrts++;
     rt_log("GE: render target %08X, %dx%d (stride %d, format %d), drawn at %dx%d", t->addr, t->w, t->h, t->stride, fmt, t->w * t->s, t->h * t->s);
     return t;
 }

@@ -372,7 +372,16 @@ static void gd_add_sprite(const Vtx *a, const Vtx *b, int through)
     }
 }
 
+static void gd_submit_(void);
 static void gd_submit(void)
+{
+    if (!g_ngb) return;
+    extern u64 g_perf_submit_us;
+    u64 t0 = now_us();
+    gd_submit_();
+    g_perf_submit_us += now_us() - t0;
+}
+static void gd_submit_(void)
 {
     if (!g_ngb) return;
     const Raster *Q = &g_gb_state;
