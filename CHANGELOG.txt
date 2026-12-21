@@ -1,6 +1,11 @@
 Force Unleashed PC - changes
 
-0.2.0 (21 December 2026)
+0.2.0 (22 December 2026)
+- unlock_all=1 in native_settings.txt opens everything for playtesting: all characters, arenas, game types
+  and historic missions of FORCE UNLEASHED, all costumes, lightsaber hilts and crystals, and all Force
+  powers and combos at the highest level. MULTIPLAYER in the main menu becomes ALL LEVELS, the
+  developers' own level list, which starts any story level (unlock_all=2: their longer list). What is
+  unlocked is saved when the game saves. Levels take up to a minute or two to load.
 - The version shows in the window title and on the first line of native_log.txt.
 - Processors without AVX2 (before Intel's 4th generation / AMD 2015): the build sees this and makes code
   for any 64-bit processor (its own build folder, ForceUnleashedPC_build_x64). build.py --cpu baseline or
@@ -19,7 +24,7 @@ Force Unleashed PC - changes
 - Saves load: the game asks whether "SAVE" exists but saves into "SAVE00"; told no, it never loaded
   its profile (Continue Game: "Load Failed") and overwrote it with an empty one. A missing save folder
   is now looked up as a name prefix.
-- tools/unlock_all.py switches on every unlockable item in your profile (the items the cheat codes
+- tools/unlock_all.py (now writes the right value: "owned" is the second one) switches on every unlockable item in your profile (the items the cheat codes
   give), keeping a backup as PROFILE.PRO.bak.
 - Levels run at 25-30 frames per second instead of 12 (scale 1). A screen copy the game samples as a
   512x512 texture made Direct3D finish all drawing and copy two effect buffers back 16 times a frame;

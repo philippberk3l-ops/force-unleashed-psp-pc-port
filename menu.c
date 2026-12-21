@@ -85,6 +85,7 @@ static const char defaults[] =
     "fullscreen=0\nvsync=1\nvolume=80\n"
     "# language: 1 English, 2 French, 3 Spanish, 4 German, 5 Italian\nlanguage=1\n"
     "# confirm_cross: 1 = Cross confirms, Circle cancels\nconfirm_cross=1\n"
+                  "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
     "# args: start-up options for the game, such as -lang en\nargs=\n"
     "log_hle=0\n";
 

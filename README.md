@@ -31,6 +31,8 @@ The launcher builds the game and starts it, and builds again by itself whenever 
 
 `menu.c` is a start menu laid out like the Battlefront III PC launcher (LAUNCH, settings, controls, controller support), with settings (picture size and shape, smooth textures, full screen, language) that starts the launcher. Its first lines show how to build it.
 
+**Playtesting:** `unlock_all=1` in `native_settings.txt` opens every character, arena, mission, costume, hilt, crystal, Force power and combo, and turns MULTIPLAYER in the main menu into ALL LEVELS, a list that starts any story level (`runtime/unlock.c`).
+
 ## Features
 
 - Keyboard, Xbox-style controllers (XInput), and PlayStation controllers read directly, no Steam needed: the DualSense (PS5, also the Edge) and the DualShock 4 (PS4), by USB or Bluetooth. Buttons map one to one: Cross, Circle, Square, Triangle; L1 or L2 = L; R1 or R2 = R; Options = START; Create/Share = SELECT; d-pad and left stick. On an Xbox pad: A = Cross, B = Circle, X = Square, Y = Triangle, LB/LT = L, RB/RT = R, Start = START, Back = SELECT.

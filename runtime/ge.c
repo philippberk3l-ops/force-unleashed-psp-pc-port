@@ -1753,6 +1753,14 @@ static void bug_report_done(void)
     g_bug_base[0] = 0; g_ge_dump = 0; g_ge_dump_len = 60;
 }
 void ge_run_pending(void) { g_frame++;
+    {   /* NATIVE_RAMDUMP_AT=SECONDS: the PSP's user memory (08800000 on) to native_ram.bin, for finding the game's data */
+        static double at = -1; static u64 t0;
+        if (at < 0) { const char *e = getenv("NATIVE_RAMDUMP_AT"); at = e ? atof(e) : 0; t0 = GetTickCount64(); }
+        if (at > 0 && GetTickCount64() - t0 >= (u64)(at * 1000)) {
+            at = 0; FILE *f = fopen("native_ram.bin", "wb");
+            if (f) { fwrite(PTR(0x08800000u), 1, 0x3800000, f); fclose(f); rt_log("memory saved to native_ram.bin"); }
+        }
+    }
     {   /* NATIVE_GEDUMP_AT=SECONDS: log the draws of 12 vblanks that many seconds after the start (test runs) */
         static double at = -1; static u64 t0;
         if (at < 0) { const char *e = getenv("NATIVE_GEDUMP_AT"); at = e ? atof(e) : 0; t0 = GetTickCount64(); }

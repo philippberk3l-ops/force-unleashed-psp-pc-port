@@ -91,6 +91,7 @@ typedef struct {
     int vsync;
     int volume;         /* 0-100 */
     int log_hle;        /* log every system call */
+    int unlock_all;     /* every unlockable item is unlocked (unlock.c) */
     int renderer;       /* always 1 (Direct3D WARP); the built-in renderer is only the backup when WARP fails */
 } Settings;
 extern Settings g_set;

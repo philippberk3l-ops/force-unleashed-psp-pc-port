@@ -39,6 +39,7 @@ void settings_load(void)
                   "fullscreen=0\nvsync=1\nvolume=80\n"
                   "# language: 1 English, 3 Spanish, 5 Italian\nlanguage=1\n"
                   "# confirm_cross: 1 = Cross confirms, Circle cancels\nconfirm_cross=1\n"
+                  "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
                   "# args: start-up options for the game (none are needed)\nargs=\n"
                   "log_hle=0\n", f);
             fclose(f);
@@ -62,6 +63,7 @@ void settings_load(void)
         else if (!strcmp(line, "confirm_cross")) g_confirm_cross = n;
         else if (!strcmp(line, "args")) snprintf(g_set_args, sizeof g_set_args, "%s", v);
         else if (!strcmp(line, "log_hle")) g_set.log_hle = n;
+        else if (!strcmp(line, "unlock_all")) g_set.unlock_all = n;
     }
     fclose(f);
     if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 4 ? 4 : n; }   /* test runs */
@@ -94,8 +96,10 @@ u32 disp_WaitVblankStart(CPU *c) { vblank_wait(0); return 0; }
 u32 disp_WaitVblankStartCB(CPU *c) { vblank_wait(1); return 0; }
 u32 disp_One(CPU *c) { return 1; }
 
+void unlock_tick(void);
 void display_vblank(void)
 {
+    unlock_tick();
     ge_run_pending();
     u64 t = now_us();
     video_present(g_fb_addr, (int)g_fb_stride, (int)g_fb_fmt);

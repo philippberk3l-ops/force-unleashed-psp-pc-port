@@ -3,8 +3,11 @@
 PROFILE.PRO is a plain list of 12-byte records: a 4-byte code (two letters and two numbers),
 a value and a second value. The unlockable items are the records "IT" 0 n, where n is the
 number of an item itNNN; the game's cheat list (Cheats.ini) gives each cheat code such an item
-(MANDALORE = it043 and so on). A value of 1 marks the item as unlocked, the same as entering
-its cheat code.
+(MANDALORE = it043 and so on). The second value is how many you own: 1 = unlocked, the same as
+entering its cheat code.
+
+The game reads this file only for STORY MODE > CONTINUE GAME. To open everything in every mode,
+levels included, set unlock_all=1 in native_settings.txt instead (runtime/unlock.c).
 
 Usage:  python -I tools/unlock_all.py [PATH\\TO\\PROFILE.PRO]
 Default path: ForceUnleashedPC_saves\\PSP\\SAVEDATA\\ULES00981SAVE00\\PROFILE.PRO beside the game.
@@ -46,9 +49,9 @@ def main():
         sys.exit("this profile has no unlock records yet: in the game choose STORY MODE, START GAME, play until the\n"
                  "first autosave, quit, and run this again")
     changed = 0
-    for o, _, _, n, v1, _ in items:
-        if v1 != 1:
-            struct.pack_into("<I", d, o + 4, 1)
+    for o, _, _, n, _, v2 in items:
+        if v2 != 1:
+            struct.pack_into("<I", d, o + 8, 1)
             changed += 1
     open(path, "wb").write(d)
     print(f"{len(items)} unlockable items found, {changed} newly unlocked: {path}")
