@@ -1,7 +1,7 @@
-/* ge_d3d.inc: the GE drawn with Direct3D 11 on WARP, Microsoft's software rasterizer.
+/* ge_d3d.inc: the GE drawn with Direct3D 11 WARP, on the processor (never the graphics card).
 
-   Included into ge.c (it uses the Raster state and Target records directly). WARP compiles
-   shaders to processor code and draws on all cores; it never touches the graphics card.
+   Included into ge.c (it uses the Raster state and Target records directly). It compiles
+   shaders once, and uses WARP only.
 
    Each render target lives in a Direct3D texture with its own depth/stencil buffer. The
    copy in Target.color is only refreshed when someone needs the pixels (VRAM write-back,
@@ -112,10 +112,14 @@ static void *gd_compile(const char *entry, const char *model)
 
 static int gd_init(void)
 {
+    /* WARP only, on the processor: this PC bluescreens when its NVIDIA graphics card is
+       under load, so the port never creates a hardware device. */
     D3D_FEATURE_LEVEL fl;
-    if (FAILED(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
-                                 D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx))) {
-        rt_log("GE: Direct3D WARP is not available; drawing with the older renderer");
+    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                                   D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
+    int warp = 1;
+    if (FAILED(hr)) {
+        rt_log("GE: Direct3D 11 is not available; drawing with the older renderer");
         return 0;
     }
     ID3DBlob *vs = gd_compile("vs", "vs_4_0"), *ps = gd_compile("ps", "ps_4_0");
@@ -149,7 +153,7 @@ static int gd_init(void)
         ID3D11Device_CreateSamplerState(g_dev, &s, &g_samp[i]);
     }
     g_gd_thread = GetCurrentThreadId();
-    rt_log("GE: drawing with Direct3D 11 WARP (on the processor, all cores)");
+    rt_log("GE: drawing with Direct3D 11 %s", warp ? "WARP (software)" : "hardware acceleration");
     return 1;
 }
 
@@ -170,7 +174,10 @@ static GdTarget *gd_target_new(int W, int H)
     d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->depth);
     ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, NULL, &g->dsv);
-    ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.0f, 0);
+    /* The PSP GE uses the conventional 0-near, 1-far depth range. A fresh target must
+       start at the far plane so its first LESS/LEQUAL geometry can pass, just like a
+       cleared PSP depth buffer. Starting at zero silently hides every 3D mesh. */
+    ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
     g->snap_stale = 1;
     return g;
 }
@@ -295,7 +302,11 @@ static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, con
     /* Not clamped here: clamping a corner moves the whole triangle's depth plane, so objects
        behind a large wall could win the depth test and show through it. With depth clipping
        off, Direct3D clamps each pixel's depth to 0..1 instead, as the PSP does. */
-    float z = v->z / 65535.0f;
+    /* GE depth clears use a screen-space rectangle whose vertex depth is -1. That is
+       a placeholder, not the clear value: the PSP clears depth to the far plane. If
+       it reaches D3D unchanged it clamps to zero and rejects every positive-depth
+       mesh in the frame. */
+    float z = Q->clear && (Q->clear_bits & 4) ? 1.0f : v->z / 65535.0f;
     if (!through && (z < 0 || z > 1)) g_gd_zout++;
     o->x = (v->x / W * 2 - 1) * w;
     o->y = (1 - v->y / H * 2) * w;
@@ -483,7 +494,6 @@ static void gd_submit(void)
             sref = (UINT)Q->sref;
         }
     }
-
     D3D11_VIEWPORT vp = {0, 0, (float)g->W, (float)g->H, 0, 1};
     D3D11_RECT sc = {Q->sx0, Q->sy0, Q->sx1 + 1, Q->sy1 + 1};
     { ID3D11ShaderResourceView *none[2] = {NULL, NULL}; ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 2, none); }
@@ -560,7 +570,7 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
         sd.OutputWindow = hwnd;
         sd.Windowed = TRUE;
         /* Flip model: the compositor takes the picture as it is, no extra copy through the
-           desktop (the old blit model cost more than drawing the whole frame with WARP). */
+           desktop (the old blit model cost more than drawing the whole frame in Direct3D). */
         sd.SwapEffect = getenv("NATIVE_BLIT_PRESENT") ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_DISCARD;
         if (sd.SwapEffect == DXGI_SWAP_EFFECT_DISCARD) sd.BufferCount = 1;
         if (fa) {

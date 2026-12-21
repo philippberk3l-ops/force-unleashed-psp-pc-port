@@ -1,5 +1,15 @@
 Force Unleashed PC - changes
 
+Unreleased
+- PSP depth-clear rectangles now write the far plane in Direct3D, so character models and mission geometry
+  pass their normal depth tests instead of disappearing behind a black or white scene.
+- PSP video RAM mirrors now point to the same bytes. This keeps framebuffer textures used by the game's
+  post-processing current when it reads them through another PSP address mirror.
+- Added local high-resolution BMP texture replacements in textures/, plus NATIVE_DUMP_TEX=all and
+  tools/upscale_textures.py to build an optional pack from textures used by your own ISO.
+- User memory now follows the reserved 64 MB PSP-2000 map, so large campaign allocations fit.
+- Removed the old note claiming levels did not draw 3D; gameplay and the level renderer are present.
+
 0.1.0
 - First version: the PSP game (ULES00981) translated to C by static recompilation, with the runtime of the
   Lethal Alliance PC port. The game is read from BOOT.BIN, the unencrypted copy of EBOOT.BIN on the disc.

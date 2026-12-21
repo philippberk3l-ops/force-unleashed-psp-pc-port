@@ -500,7 +500,8 @@ void kernel_init(const ModuleDesc *m, int argc, char **argv)
     QueryPerformanceCounter(&g_qp0);
     g_next_vblank = VBLANK_US;
     g_user_lo = 0x08800000u;
-    g_user_hi = 0x0A000000u;
+    /* main.c reserves 64 MB, matching a PSP-2000; expose its full user range. */
+    g_user_hi = 0x0C000000u;
     /* The game's own image occupies the start of user memory. */
     Block *img = calloc(1, sizeof *img);
     img->addr = g_user_lo;

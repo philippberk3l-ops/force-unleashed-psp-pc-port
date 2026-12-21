@@ -16,6 +16,7 @@
 #include <float.h>
 #include <stdint.h>
 #include <windows.h>
+extern char g_exe_dir[];
 
 #define A(n) (c->r[4 + (n)])
 
@@ -40,6 +41,7 @@ typedef struct {
     int dirty_vram;                  /* unused: drawing writes through to VRAM */
     u64 last_used;
     u64 vhash;                       /* VRAM contents as last seen or written by the GE */
+    u64 write_version;               /* changes whenever a draw is queued to this target */
     u64 checked, touched;            /* list run in which it was last checked / drawn to */
     int queued;                      /* has draws waiting in the queue */
     struct GdTarget *gd;             /* Direct3D copy (when drawing with Direct3D) */
@@ -53,6 +55,7 @@ typedef struct {
 static Target g_rt[MAX_TARGETS];
 static Target *g_cur_rt;
 static u64 g_frame;
+static u64 g_target_write_clock;
 int g_ge_dump;
 static int g_ge_dump_len = 60;          /* frames to log (--gedump: 60, F12 bug report: 3) */
 static char g_bug_base[MAX_PATH];        /* F12: bug_reports\\<time>, without extension */
@@ -216,6 +219,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     t->h = t->stride >= 480 ? 272 : t->stride;
     if (t->addr + target_bytes(t) > 0x04200000u) t->h = (int)((0x04200000u - t->addr) / (u32)(t->stride * bpp_of_fb(fmt)));
     if (t->h < 1) t->h = 1;
+    t->write_version = ++g_target_write_clock;
     t->color = calloc((size_t)t->w * t->s * t->h * t->s, 4);
     t->depth = calloc((size_t)t->w * t->s * t->h * t->s, 2);
     if (g_gd) t->gd = gd_target_new(t->w * t->s, t->h * t->s);
@@ -274,7 +278,7 @@ static u32 rel_addr(u32 data) { return (((base_reg << 8) & 0x0F000000u) | (data 
 
 /* ------------------------------------------------------------------ textures */
 
-typedef struct { u64 key, hash; int w, h; u32 *px; u64 used; u64 seen_list, seen_epoch; struct GdTex *gd; } TexEntry;
+typedef struct { u64 key, hash, sample, target_sig; int w, h, bufw, texw, texh; u32 *px; u64 used; u64 seen_list, seen_epoch; struct GdTex *gd; } TexEntry;
 /* bumped by anything that can change memory while a list runs: block copies, palette loads, GE interrupts */
 static u64 g_mem_epoch = 1;
 /* 8 ways per set, least recently used goes: a level's few hundred textures (and the same
@@ -285,6 +289,147 @@ static TexEntry g_tex[TEX_SETS * TEX_WAYS];
 static u64 g_clut_hash;               /* fingerprint of the palette, taken when it is loaded */
 static u64 g_tex_tick;
 
+/* Most meshes in a display list reuse the same texture on many consecutive draws. The normal
+   cache still validates once per list, but repeating it for each tiny primitive costs a large
+   part of this game's frame time. Reuse the last entry while guest memory and the display list
+   are unchanged. For VRAM textures, also snapshot overlapping render-target versions. */
+static struct {
+    u64 key, list, epoch, clut;
+    u32 addr, bufw;
+    int w, h, fmt, swz;
+    TexEntry *entry;
+    u32 target_addr[MAX_TARGETS];
+    u64 target_version[MAX_TARGETS];
+} g_last_tex;
+
+static u64 texture_key(u32 addr, int fmt, int w, int h, int swz, u64 clut)
+{
+    addr = guest_addr(addr);
+    u64 key = (u64)addr | ((u64)fmt << 32) | ((u64)w << 36) | ((u64)h << 46) | ((u64)swz << 56);
+    if (fmt >= 4 && fmt <= 7) key ^= clut * 0x9E3779B97F4A7C15ull;
+    return key;
+}
+
+static void texture_asset_name(char *name, size_t cap, u32 addr, int fmt, int w, int h, int swz)
+{
+    snprintf(name, cap, "tex_%08X_f%d_%dx%d_s%d.bmp", guest_addr(addr), fmt, w, h, swz);
+}
+
+/* Optional replacement files are ordinary 24-bit or 32-bit BMPs, named from the
+   PSP texture address and source format/size. Their own dimensions may be larger. */
+static u32 *texture_override(u32 addr, int fmt, int w, int h, int swz, int *outw, int *outh)
+{
+    /* Render targets are live images, not art assets; replacing them freezes the frame. */
+    if ((guest_addr(addr) & 0x1F000000u) == 0x04000000u) return NULL;
+    char name[96], path[MAX_PATH + 128];
+    texture_asset_name(name, sizeof name, addr, fmt, w, h, swz);
+    snprintf(path, sizeof path, "%s\\textures\\%s", g_exe_dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    u8 hdr[54];
+    if (fread(hdr, 1, sizeof hdr, f) != sizeof hdr || hdr[0] != 'B' || hdr[1] != 'M') { fclose(f); return NULL; }
+    u32 off = (u32)hdr[10] | (u32)hdr[11] << 8 | (u32)hdr[12] << 16 | (u32)hdr[13] << 24;
+    u32 dib = (u32)hdr[14] | (u32)hdr[15] << 8 | (u32)hdr[16] << 16 | (u32)hdr[17] << 24;
+    s32 iw = (s32)((u32)hdr[18] | (u32)hdr[19] << 8 | (u32)hdr[20] << 16 | (u32)hdr[21] << 24);
+    s32 sh = (s32)((u32)hdr[22] | (u32)hdr[23] << 8 | (u32)hdr[24] << 16 | (u32)hdr[25] << 24);
+    int bpp = hdr[28] | hdr[29] << 8;
+    u32 compression = (u32)hdr[30] | (u32)hdr[31] << 8 | (u32)hdr[32] << 16 | (u32)hdr[33] << 24;
+    int ih = sh < 0 ? -sh : sh;
+    if (dib < 40 || iw < 1 || ih < 1 || iw > 4096 || ih > 4096 || (u64)iw * ih > 16000000 ||
+        (bpp != 24 && bpp != 32) || compression != 0 || (hdr[26] | hdr[27] << 8) != 1) { fclose(f); return NULL; }
+    u32 rowbytes = ((u32)iw * (u32)bpp + 31) / 32 * 4;
+    u8 *row = malloc(rowbytes);
+    u32 *px = malloc((size_t)iw * ih * sizeof *px);
+    if (!row || !px || fseek(f, (long)off, SEEK_SET)) { free(row); free(px); fclose(f); return NULL; }
+    int top_down = sh < 0;
+    for (int y = 0; y < ih; y++) {
+        if (fread(row, 1, rowbytes, f) != rowbytes) { free(row); free(px); fclose(f); return NULL; }
+        int dy = top_down ? y : ih - 1 - y;
+        for (int x = 0; x < iw; x++) {
+            u8 *q = row + (size_t)x * (bpp / 8);
+            u8 a = bpp == 32 ? q[3] : 255;
+            px[(size_t)dy * iw + x] = (u32)a << 24 | (u32)q[2] << 16 | (u32)q[1] << 8 | q[0];
+        }
+    }
+    free(row); fclose(f);
+    *outw = iw; *outh = ih;
+    return px;
+}
+
+static void write_texture_bmp(const char *path, const u32 *px, int w, int h)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    u32 size = 54 + (u32)w * h * 4; u8 hdr[54] = {'B', 'M'};
+    memcpy(hdr + 2, &size, 4); hdr[10] = 54; hdr[14] = 40; memcpy(hdr + 18, &w, 4);
+    s32 nh = -h; memcpy(hdr + 22, &nh, 4); hdr[26] = 1; hdr[28] = 32;
+    fwrite(hdr, 1, 54, f); fwrite(px, 4, (size_t)w * h, f); fclose(f);
+}
+
+static void dump_texture_if_requested(u32 addr, int fmt, int w, int h, int swz, const u32 *px)
+{
+    static const char *want; static u64 dumped[4096]; static int ndump, naddr;
+    if ((guest_addr(addr) & 0x1F000000u) == 0x04000000u) return;
+    if (!want) want = getenv("NATIVE_DUMP_TEX") ? getenv("NATIVE_DUMP_TEX") : "";
+    if (!*want || (strcmp(want, "all") && (u32)strtoul(want, NULL, 16) != addr)) return;
+    u64 key = texture_key(addr, fmt, w, h, swz, g_clut_hash + cmd[0xC5]);
+    if (!strcmp(want, "all")) {
+        if (w * h < 256 || ndump >= (int)(sizeof dumped / sizeof dumped[0])) return;
+        for (int i = 0; i < ndump; i++) if (dumped[i] == key) return;
+        dumped[ndump++] = key;
+    } else if (naddr >= 4) return;
+    char name[96], path[MAX_PATH + 128];
+    texture_asset_name(name, sizeof name, addr, fmt, w, h, swz);
+    if (!strcmp(want, "all")) {
+        snprintf(path, sizeof path, "%s\\textures_dump\\%s", g_exe_dir, name);
+        char dir[MAX_PATH + 32]; snprintf(dir, sizeof dir, "%s\\textures_dump", g_exe_dir); CreateDirectoryA(dir, NULL);
+    } else {
+        snprintf(path, sizeof path, "native_tex_%08X_%d.bmp", addr, naddr++);
+        snprintf(name, sizeof name, "%s", path);
+    }
+    write_texture_bmp(path, px, w, h);
+    if (!strcmp(want, "all")) rt_log("texture dump %s (%dx%d)", name, w, h);
+    else rt_log("tex dump %s: fmt %d %dx%d swz %d", name, fmt, w, h, swz);
+}
+
+static u32 texture_bytes(int fmt, int w, int h, int bufw)
+{
+    static const int bits[] = {16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8};
+    if (fmt >= 8) return (u32)(((bufw + 3) / 4) * ((h + 3) / 4) * (fmt == 8 ? 8 : 16));
+    return (u32)(bufw * h * (fmt <= 10 ? bits[fmt] : 16) / 8);
+}
+
+static void texture_targets_snapshot(u32 addr, u32 bytes)
+{
+    addr = guest_addr(addr);
+    u64 end = (u64)addr + bytes;
+    for (int i = 0; i < MAX_TARGETS; i++) {
+        Target *t = &g_rt[i];
+        u64 lo = t->addr, hi = lo + (t->color ? target_bytes(t) : 0);
+        if (t->color && (u64)addr < hi && lo < end) {
+            g_last_tex.target_addr[i] = t->addr;
+            g_last_tex.target_version[i] = t->write_version;
+        } else {
+            g_last_tex.target_addr[i] = 0;
+            g_last_tex.target_version[i] = 0;
+        }
+    }
+}
+
+static int texture_targets_unchanged(u32 addr, u32 bytes)
+{
+    addr = guest_addr(addr);
+    u64 end = (u64)addr + bytes;
+    for (int i = 0; i < MAX_TARGETS; i++) {
+        Target *t = &g_rt[i];
+        u64 lo = t->addr, hi = lo + (t->color ? target_bytes(t) : 0);
+        u32 overlap = t->color && (u64)addr < hi && lo < end ? t->addr : 0;
+        u64 version = overlap ? t->write_version : 0;
+        if (overlap != g_last_tex.target_addr[i] || version != g_last_tex.target_version[i]) return 0;
+    }
+    return 1;
+}
+
 static u64 hash_bytes(const u8 *p, size_t n)
 {
     u64 h = 0xcbf29ce484222325ull;
@@ -292,6 +437,41 @@ static u64 hash_bytes(const u8 *p, size_t n)
     for (; i + 8 <= n; i += 8) { u64 x; memcpy(&x, p + i, 8); h = (h ^ x) * 0x100000001b3ull; h ^= h >> 29; }
     for (; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
     return h;
+}
+
+/* Across display lists, validate large textures with 256 spread-out samples before paying for a
+   full content hash. VRAM targets are synchronized to guest memory before this lookup, so the
+   sample also sees GE writes. Broad texture updates are caught without re-hashing static art. */
+static u64 texture_sample(u32 addr, u32 bytes)
+{
+    const u8 *p = PTR(addr);
+    u64 h = 0x9E3779B97F4A7C15ull ^ bytes;
+    for (u32 i = 0; i < 256; i++) {
+        u32 off = (u32)(((u64)(bytes - 4) * i) / 255);
+        u32 v; memcpy(&v, p + off, sizeof v);
+        h = (h ^ v) * 0x100000001B3ull;
+        h ^= h >> 29;
+    }
+    return h;
+}
+
+/* A framebuffer texture may have changed through Direct3D even when a small local edit falls
+   between sample points. Record every overlapping target's write version as part of validation. */
+static u64 texture_target_signature(u32 addr, u32 bytes)
+{
+    addr = guest_addr(addr);
+    u64 end = (u64)addr + bytes;
+    u64 sig = 0xD6E8FEB86659FD93ull ^ addr ^ ((u64)bytes << 32);
+    for (int i = 0; i < MAX_TARGETS; i++) {
+        Target *t = &g_rt[i];
+        u64 lo = t->addr, hi = lo + (t->color ? target_bytes(t) : 0);
+        if (t->color && (u64)addr < hi && lo < end) {
+            sig ^= ((u64)t->addr << 17) ^ t->write_version;
+            sig *= 0x9E3779B185EBCA87ull;
+            sig ^= sig >> 31;
+        }
+    }
+    return sig;
 }
 
 static u32 clut_color(u32 idx)
@@ -361,36 +541,85 @@ static void decode_dxt(u32 addr, int w, int h, int bufw, int kind, u32 *out)
 }
 
 u64 g_perf_tex_us, g_perf_vtx_us, g_tex_fast, g_tex_hash, g_tex_hashbytes, g_tex_decode, g_tex_decodepx;
+static int g_safe_tex_cache = -1;
+static int texture_cache_safe(void)
+{
+    if (g_safe_tex_cache < 0) g_safe_tex_cache = getenv("NATIVE_SAFE_TEXTURE_CACHE") != NULL;
+    return g_safe_tex_cache;
+}
 static TexEntry *get_texture_inner(void);
-static TexEntry *get_texture(void) { u64 t0 = now_us(); TexEntry *e = get_texture_inner(); g_perf_tex_us += now_us() - t0; return e; }
-static TexEntry *get_texture_inner(void)
+static TexEntry *get_texture(void)
 {
     u32 addr = (cmd[0xA0] & 0xFFFFF0) | ((cmd[0xA8] << 8) & 0x0F000000u);
+    addr = guest_addr(addr);
     int bufw = cmd[0xA8] & 0x7FF;
     int w = 1 << (cmd[0xB8] & 15), h = 1 << ((cmd[0xB8] >> 8) & 15);
     int fmt = cmd[0xC3] & 15, swz = cmd[0xC2] & 1;
     if (w > 512) w = 512;
     if (h > 512) h = 512;
+    if (!bufw) bufw = w;
+    u64 clut = fmt >= 4 && fmt <= 7 ? (g_clut_hash + cmd[0xC5]) : 0;
+    u64 key = texture_key(addr, fmt, w, h, swz, clut);
+    u32 bytes = texture_bytes(fmt, w, h, bufw);
+    int framebuffer = (addr & 0x1F000000u) == 0x04000000u;
+    if (!texture_cache_safe() && g_last_tex.entry && g_last_tex.entry->px && g_last_tex.entry->key == key &&
+        g_last_tex.entry->w == w && g_last_tex.entry->h == h && g_last_tex.entry->seen_list == g_list_serial &&
+        g_last_tex.entry->bufw == bufw && g_last_tex.entry->seen_epoch == g_mem_epoch &&
+        (!framebuffer || texture_targets_unchanged(addr, bytes)) && g_last_tex.addr == addr && g_last_tex.bufw == bufw &&
+        g_last_tex.w == w && g_last_tex.h == h && g_last_tex.fmt == fmt && g_last_tex.swz == swz &&
+        g_last_tex.clut == clut && g_last_tex.list == g_list_serial && g_last_tex.epoch == g_mem_epoch) {
+        g_last_tex.entry->used = ++g_tex_tick;
+        g_tex_fast++;
+        return g_last_tex.entry;
+    }
+
+    u64 t0 = now_us();
+    TexEntry *e = get_texture_inner();
+    g_perf_tex_us += now_us() - t0;
+    if (e && e->px && e->key == key && e->w == w && e->h == h && e->bufw == bufw) {
+        g_last_tex.key = key; g_last_tex.list = g_list_serial; g_last_tex.epoch = g_mem_epoch; g_last_tex.clut = clut;
+        g_last_tex.addr = addr; g_last_tex.bufw = bufw; g_last_tex.w = w; g_last_tex.h = h;
+        g_last_tex.fmt = fmt; g_last_tex.swz = swz; g_last_tex.entry = e;
+        texture_targets_snapshot(addr, bytes);
+    } else g_last_tex.entry = NULL;
+    return e;
+}
+static TexEntry *get_texture_inner(void)
+{
+    u32 addr = (cmd[0xA0] & 0xFFFFF0) | ((cmd[0xA8] << 8) & 0x0F000000u);
+    addr = guest_addr(addr);
+    int bufw = cmd[0xA8] & 0x7FF;
+    int w = 1 << (cmd[0xB8] & 15), h = 1 << ((cmd[0xB8] >> 8) & 15);
+    int fmt = cmd[0xC3] & 15, swz = cmd[0xC2] & 1;
     static const int bits[] = {16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8};
     int bpp = fmt <= 10 ? bits[fmt] : 16;
+    if (w > 512) w = 512;
+    if (h > 512) h = 512;
     if (!bufw) bufw = w;
-    u32 bytes = fmt >= 8 ? (u32)(((bufw + 3) / 4) * ((h + 3) / 4) * (fmt == 8 ? 8 : 16)) : (u32)(bufw * h * bpp / 8);
+    u32 bytes = texture_bytes(fmt, w, h, bufw);
     /* a texture inside a framebuffer the GE draws to: bring VRAM up to date first */
     if ((addr & 0x1F000000u) == 0x04000000u) sync_targets_overlapping(addr, addr + bytes, 1);
-    u64 key = (u64)addr | ((u64)fmt << 32) | ((u64)w << 36) | ((u64)h << 46) | ((u64)swz << 56);
-    if (fmt >= 4 && fmt <= 7) key ^= (g_clut_hash + cmd[0xC5]) * 0x9E3779B97F4A7C15ull;   /* palette is part of the texture */
+    u64 target_sig = texture_target_signature(addr, bytes);
+    u64 key = texture_key(addr, fmt, w, h, swz, g_clut_hash + cmd[0xC5]);   /* palette is part of the texture */
     TexEntry *set = &g_tex[((key ^ (key >> 23) ^ (key >> 41)) % TEX_SETS) * TEX_WAYS];
     TexEntry *slot = NULL;
     for (int i = 0; i < TEX_WAYS; i++)
-        if (set[i].px && set[i].key == key && set[i].w == w && set[i].h == h) { slot = &set[i]; break; }
+        if (set[i].px && set[i].key == key && set[i].w == w && set[i].h == h && set[i].bufw == bufw) { slot = &set[i]; break; }
     g_tex_tick++;
     /* already checked in this list run, and nothing could have changed it since: no need to hash again */
-    if (slot && (addr & 0x1F000000u) != 0x04000000u && slot->seen_list == g_list_serial && slot->seen_epoch == g_mem_epoch) {
+    if (!texture_cache_safe() && slot && (addr & 0x1F000000u) != 0x04000000u && slot->seen_list == g_list_serial && slot->seen_epoch == g_mem_epoch) {
         slot->used = g_tex_tick; g_tex_fast++; return slot;
+    }
+    if (!texture_cache_safe() && slot && bytes >= 16384 && slot->target_sig == target_sig && slot->sample == texture_sample(addr, bytes)) {
+        slot->seen_list = g_list_serial; slot->seen_epoch = g_mem_epoch; slot->used = g_tex_tick; g_tex_fast++; return slot;
     }
     g_tex_hash++; g_tex_hashbytes += bytes;
     u64 hash = hash_bytes(PTR(addr), bytes);
-    if (slot && slot->hash == hash) { slot->seen_list = g_list_serial; slot->seen_epoch = g_mem_epoch; slot->used = g_tex_tick; return slot; }
+    if (slot && slot->hash == hash) {
+        slot->sample = bytes >= 16384 ? texture_sample(addr, bytes) : 0;
+        slot->target_sig = target_sig;
+        slot->seen_list = g_list_serial; slot->seen_epoch = g_mem_epoch; slot->used = g_tex_tick; return slot;
+    }
     if (!slot) {                                 /* a new texture: take the free or least recently used way */
         slot = &set[0];
         for (int i = 0; i < TEX_WAYS; i++) {
@@ -400,14 +629,16 @@ static TexEntry *get_texture_inner(void)
     }
     defer_free(slot->px);                        /* queued draws may still sample it: freed at the next flush */
     if (slot->gd) { ge_flush_r(6); gd_tex_free(slot->gd); slot->gd = NULL; }
-    slot->key = key; slot->hash = hash; slot->w = w; slot->h = h; slot->used = g_tex_tick;
+    slot->key = key; slot->hash = hash; slot->w = w; slot->h = h; slot->bufw = bufw;
+    slot->texw = w; slot->texh = h;
+    slot->sample = bytes >= 16384 ? texture_sample(addr, bytes) : 0; slot->target_sig = target_sig; slot->used = g_tex_tick;
     slot->seen_list = g_list_serial; slot->seen_epoch = g_mem_epoch;
     g_tex_decode++; g_tex_decodepx += (u64)w * h;
     { static int nlog; if (getenv("NATIVE_LOG_TEX") && w * h >= 65536 && nlog < 200) { nlog++;
         rt_log("tex decode %08X fmt %d %dx%d bufw %d swz %d bytes %u list %llu", addr, fmt, w, h, bufw, swz, bytes, (unsigned long long)g_list_serial); } }
     slot->px = malloc((size_t)w * h * 4);
     u32 *o = slot->px;
-    if (fmt >= 8) { memset(o, 0, (size_t)w * h * 4); decode_dxt(addr, w, h, bufw, fmt, o); return slot; }
+    if (fmt >= 8) { memset(o, 0, (size_t)w * h * 4); decode_dxt(addr, w, h, bufw, fmt, o); goto decoded; }
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             u32 off = tex_byte_offset(x, y, bufw, bpp, swz), p;
@@ -422,22 +653,13 @@ static TexEntry *get_texture_inner(void)
             }
             o[y * w + x] = p;
         }
-    {   /* NATIVE_DUMP_TEX=<address>: save that texture as decoded, with its palette settings */
-        static const char *want; static int nd;
-        if (!want) want = getenv("NATIVE_DUMP_TEX") ? getenv("NATIVE_DUMP_TEX") : "";
-        if (*want && strtoul(want, NULL, 16) == addr && nd < 4) {
-            char name[64]; snprintf(name, sizeof name, "native_tex_%08X_%d.bmp", addr, nd++);
-            FILE *f = fopen(name, "wb");
-            if (f) {
-                u32 size = 54 + (u32)w * h * 4; u8 hdr[54] = {'B', 'M'};
-                memcpy(hdr + 2, &size, 4); hdr[10] = 54; hdr[14] = 40; memcpy(hdr + 18, &w, 4); s32 nh = -h; memcpy(hdr + 22, &nh, 4);
-                hdr[26] = 1; hdr[28] = 32; fwrite(hdr, 1, 54, f); fwrite(o, 4, (size_t)w * h, f); fclose(f);
-            }
-            u16 *c16 = (u16 *)clut;
-            rt_log("tex dump %s: fmt %d %dx%d bufw %d swz %d clutfmt %06X tex bytes %02X %02X %02X %02X clut16 %04X %04X %04X %04X %04X %04X %04X %04X",
-                   name, fmt, w, h, bufw, swz, cmd[0xC5], PTR(addr)[0], PTR(addr)[1], PTR(addr)[2], PTR(addr)[3],
-                   c16[0], c16[1], c16[2], c16[3], c16[4], c16[5], c16[6], c16[7]);
-        }
+decoded:
+    dump_texture_if_requested(addr, fmt, w, h, swz, slot->px);
+    int ow = w, oh = h;
+    u32 *replacement = texture_override(addr, fmt, w, h, swz, &ow, &oh);
+    if (replacement) {
+        free(slot->px); slot->px = replacement; slot->texw = ow; slot->texh = oh;
+        rt_log("HD texture: %08X f%d %dx%d -> %dx%d", guest_addr(addr), fmt, w, h, ow, oh);
     }
     return slot;
 }
@@ -1030,6 +1252,7 @@ static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int thro
 {
     if (g_gd) {
         if (g_state_dirty) { gd_submit(); g_gb_state = R; g_state_dirty = 0; }
+        R.t->write_version = ++g_target_write_clock;
         R.t->queued = 1;
         if (!through || (R.tex_on && !R.tex_rt)) R.t->not_post = 1;
         else if (R.tex_rt) R.t->post_draws++;
@@ -1042,6 +1265,7 @@ static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int thro
         g_states[g_nstates++] = R;
         g_state_dirty = 0;
     }
+    R.t->write_version = ++g_target_write_clock;
     R.t->queued = 1;
     Job *j = &g_jobs[g_njobs++];
     j->kind = kind; j->through = through; j->state = g_nstates - 1;
@@ -1156,6 +1380,7 @@ static Target *texture_target(float *uvxf, int *depal)
 
 static void setup_raster(void)
 {
+    Raster previous = R;
     u32 fbp = (cmd[0x9C] & 0xFFFFF0) | ((cmd[0x9D] << 8) & 0xFF000000u);
     int stride = cmd[0x9D] & 0x7FF;
     int fmt = cmd[0xD2] & 3;
@@ -1187,8 +1412,8 @@ static void setup_raster(void)
             R.tex_w = 1 << (cmd[0xB8] & 15); R.tex_h = 1 << ((cmd[0xB8] >> 8) & 15);
         } else {
             TexEntry *te = get_texture();
-            R.tex = te->px; R.tex_w = te->w; R.tex_h = te->h;
-            if (g_gd) { if (!te->gd) te->gd = gd_tex_new(te->w, te->h, te->px); R.gd_tex = te->gd; }
+            R.tex = te->px; R.tex_w = te->texw; R.tex_h = te->texh;
+            if (g_gd) { if (!te->gd) te->gd = gd_tex_new(te->texw, te->texh, te->px); R.gd_tex = te->gd; }
         }
         R.tex_linear = g_set.smooth ? 1 : ((cmd[0xC6] >> 8) & 1);
         R.clamp_u = cmd[0xC7] & 1; R.clamp_v = (cmd[0xC7] >> 8) & 1;

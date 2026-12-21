@@ -18,9 +18,17 @@ PROCESSOR: it needs AVX2 and FMA (Intel Core from the 4th generation, 2013, on; 
 The processor draws the picture (no graphics card is used), so a bigger picture size costs speed.
 
 CONTROLS: keyboard (WASD move, arrows d-pad, K/Space Cross, L Circle, J Square, I Triangle, Q/E L/R, Enter Start,
-Backspace Select) or an Xbox controller. F11 or Alt+Enter = full screen. F12 = bug report: when
+Backspace Select) or an Xbox controller. A PS5 DualSense works through Steam Input with the Gamepad layout:
+Cross/Circle/Square/Triangle map to the matching PSP buttons, L1/R1 and L2/R2 to L/R, Options to Start,
+Create to Select, and the left stick and d-pad directly. F11 or Alt+Enter = full screen. F12 = bug report: when
 something looks wrong, press F12 right there; a screenshot and the frame's draw list are saved in
 the game folder's bug_reports folder. The start menu's Controls page lists them all.
+
+TEXTURE PACK: in PowerShell, run $env:NATIVE_DUMP_TEX = "all" then
+python ForceUnleashedPC_update\launcher.py to dump textures used by the game into textures_dump.
+Run python ForceUnleashedPC_update\tools\upscale_textures.py --scale 2 to make a local 2x pack in textures.
+The images are made from your own ISO and are not included. Upscaling smooths the original art; it does not
+add details that were not in the PSP textures.
 
 SETTINGS: in the start menu, or in native_settings.txt next to the game.
 

@@ -212,11 +212,11 @@ static u8 stick(int v, int invert)
     return (u8)(x < 0 ? 0 : x > 255 ? 255 : x);
 }
 
-/* Scripted presses for test runs: "--press start@25,cross@32.5,down@40" holds each
-   button for a quarter second at that many seconds after launch, and saves a screenshot
+/* Scripted presses for test runs: "--press start@25,cross@32.5,down@40:0.08" holds each
+   button for 0.25 seconds by default (or the duration after ':') and saves a screenshot
    (native_press_N.bmp) just before it. */
 #define MAX_PRESS 64
-static struct { double at; u32 btn; int shot; } g_press[MAX_PRESS];
+static struct { double at, duration; u32 btn; int shot; } g_press[MAX_PRESS];
 static int g_npress;
 static double g_t0;
 
@@ -242,9 +242,15 @@ void input_script(const char *spec)
         char *at = strchr(tok, '@');
         if (!at) continue;
         *at = 0;
+        double duration = 0.25;
+        char *dur = strchr(at + 1, ':');
+        if (dur) { *dur = 0; duration = atof(dur + 1); }
+        if (duration < 0.01) duration = 0.01;
+        if (duration > 1.0) duration = 1.0;
         for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
             if (!_stricmp(tok, names[i].n)) {
                 g_press[g_npress].at = atof(at + 1);
+                g_press[g_npress].duration = duration;
                 g_press[g_npress].btn = names[i].b;
                 g_npress++;
             }
@@ -265,7 +271,7 @@ static u32 script_buttons(void)
             video_screenshot(name);
             rt_log("input script: t=%.1f press %04X (screenshot %s)", t, g_press[i].btn, name);
         }
-        if (t >= g_press[i].at && t < g_press[i].at + 0.25) b |= g_press[i].btn;
+        if (t >= g_press[i].at && t < g_press[i].at + g_press[i].duration) b |= g_press[i].btn;
     }
     return b;
 }
@@ -423,14 +429,15 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
 
 #define NCH 9
 #define RING (44100)
+#define ABUF 1024
+#define NBUF 8                      /* 8 x 1024 samples: about 190 ms of slack when a frame is slow */
 static s16 g_ring[NCH][RING * 2];
 static int g_rd[NCH], g_cnt[NCH];
 static CRITICAL_SECTION g_alock;
 static HWAVEOUT g_wave;
 static HANDLE g_aevent, g_athread;
 static volatile int g_audio_quit;
-#define ABUF 1024
-#define NBUF 8                      /* 8 x 1024 samples: about 190 ms of slack when a frame is slow */
+static int g_audio_busy[NBUF];
 
 void audio_submit(int ch, const s16 *st, int n, int lvol, int rvol)
 {
@@ -461,12 +468,17 @@ static DWORD WINAPI audio_thread(void *arg)
     for (int i = 0; i < NBUF; i++) {
         hdr[i].lpData = (LPSTR)bufs[i];
         hdr[i].dwBufferLength = ABUF * 4;
-        waveOutPrepareHeader(g_wave, &hdr[i], sizeof hdr[i]);
-        hdr[i].dwFlags |= WHDR_DONE;
+        MMRESULT r = waveOutPrepareHeader(g_wave, &hdr[i], sizeof hdr[i]);
+        if (r != MMSYSERR_NOERROR) {
+            rt_log("audio: waveOutPrepareHeader failed (%u)", (unsigned)r);
+            return 0;
+        }
     }
+    static int write_errors;
     while (!g_audio_quit) {
         for (int i = 0; i < NBUF; i++) {
-            if (!(hdr[i].dwFlags & WHDR_DONE)) continue;
+            if (g_audio_busy[i] && !(hdr[i].dwFlags & WHDR_DONE)) continue;
+            g_audio_busy[i] = 0;
             static int mix[ABUF * 2];
             memset(mix, 0, sizeof mix);
             EnterCriticalSection(&g_alock);
@@ -486,8 +498,9 @@ static DWORD WINAPI audio_thread(void *arg)
                 int v = mix[k] * vol / 100;
                 bufs[i][k] = (s16)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
             }
-            hdr[i].dwFlags &= ~WHDR_DONE;
-            waveOutWrite(g_wave, &hdr[i], sizeof hdr[i]);
+            MMRESULT r = waveOutWrite(g_wave, &hdr[i], sizeof hdr[i]);
+            if (r == MMSYSERR_NOERROR) g_audio_busy[i] = 1;
+            else if (write_errors++ < 5) rt_log("audio: waveOutWrite failed (%u)", (unsigned)r);
         }
         WaitForSingleObject(g_aevent, 20);
     }
@@ -510,6 +523,8 @@ void audio_init(void)
         return;
     }
     g_athread = CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+    if (g_athread) rt_log("audio: Windows output opened at 44100 Hz, volume %d%%", g_set.volume);
+    else rt_log("audio: could not start the Windows output thread");
 }
 
 void rt_shutdown(void)

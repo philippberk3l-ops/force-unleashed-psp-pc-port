@@ -33,10 +33,25 @@ The launcher builds the game and starts it, and builds again by itself whenever 
 
 ## Features
 
-- Keyboard, and Xbox-style controllers (XInput).
-- Sharper picture: up to 4 times the PSP's resolution, 16:9 widescreen, smooth textures, full screen. Drawn with Direct3D 11 on the processor (WARP).
+- Keyboard and Xbox-style controllers (XInput). A DualSense can use the same mapping through Steam Input: Cross/Circle/Square/Triangle map to Cross/Circle/Square/Triangle; L1/R1 to L/R; L2/R2 to L/R; Options to START; Create to SELECT; left stick and d-pad map directly.
+- Low-latency input polling and an unqueued Direct3D present path.
+- Up to 4 times the PSP's resolution, 16:9 widescreen, smooth textures and full screen. Drawn with Direct3D 11 WARP on the processor, never on the graphics card.
+- Optional local high-resolution texture replacements. The port reads 24-bit or 32-bit BMPs from `textures/` next to the game. The files are matched to textures from your own ISO and are not included here.
 - The game's movies with their sound.
 - F12 saves a bug report (a screenshot, every picture buffer and the list of what was drawn) into `bug_reports`.
+
+### Make a local texture pack
+
+In PowerShell, set `NATIVE_DUMP_TEX=all` before launching the game to save textures as they are used into `textures_dump/`. Play through the areas you want to cover, then run:
+
+```
+$env:NATIVE_DUMP_TEX = "all"
+python ForceUnleashedPC_update\launcher.py
+python -m pip install Pillow
+python ForceUnleashedPC_update\tools\upscale_textures.py --scale 2
+```
+
+The tool writes 2x BMPs to `textures/`, where the runtime finds them on the next launch. Use `--scale 3` or `--scale 4` for larger replacements. Lanczos upscaling smooths the PSP source and does not invent new artwork detail; you can replace any BMP with your own enhanced image while keeping its filename. Texture dumps and packs stay beside your game and are made from your own ISO.
 
 ## Credits
 

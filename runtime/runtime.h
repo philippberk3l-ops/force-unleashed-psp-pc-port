@@ -32,7 +32,17 @@ typedef struct CPU {
    bits (cached/uncached/kernel mirrors) are ignored. */
 extern u8 *MEM;
 #define ADDR_MASK 0x1FFFFFFFu
-#define PTR(a)    (MEM + ((u32)(a) & ADDR_MASK))
+/* PSP VRAM is mirrored throughout 0x04000000-0x047FFFFF. Keep those guest
+   addresses on the same host bytes so GE render targets and game texture reads
+   see the same framebuffer, regardless of which mirror the game uses. */
+static inline u32 guest_addr(u32 a)
+{
+    a &= ADDR_MASK;
+    return (a & 0x1F800000u) == 0x04000000u
+        ? 0x04000000u | (a & 0x001FFFFFu)
+        : a;
+}
+#define PTR(a)    (MEM + guest_addr((u32)(a)))
 #define LB(a)     (*(s8  *)PTR(a))
 #define LBU(a)    (*(u8  *)PTR(a))
 #define LH(a)     (*(s16 *)PTR(a))
