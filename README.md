@@ -16,7 +16,6 @@ When the game reaches code that wasn't translated yet, the program saves the add
 
 - Your own dump of the game as an ISO (ULES00981, Europe).
 - Python 3.12 or newer.
-- Zig, for the C compiler: `winget install zig.zig`
 - A 64-bit Windows PC, best with an x86-64-v3 processor (AVX2 and FMA).
 
 ## Building and playing
@@ -67,7 +66,7 @@ Processors without AVX2 (Intel Core before the 4th generation, AMD before 2015) 
   numbers follow **xbenjames**' Star Wars Battlefront III PC port: https://github.com/xbenjames/SWBF3-PC
   No code from it is used here.
 - The PPSSPP emulator project: the documentation of the PSP hardware and its system calls.
-- Zig (the C compiler that builds the game on your PC) and PyInstaller (which packs the launcher into an exe).
+- Zig (the C compiler that builds the game on your PC; the release exe carries it, MIT licence) and PyInstaller (which packs the launcher into an exe).
 
 ## Legal
 

@@ -7,9 +7,8 @@ HOW TO INSTALL: you need ForceUnleashedPC.exe and your own copy of the game as a
 1. Dump your own UMD of Star Wars: The Force Unleashed (Europe, ULES00981) to an .iso file.
 2. Put ForceUnleashedPC.exe (and ForceUnleashedMenu.exe, the start menu with the settings) in the folder with the ISO.
 3. Double-click ForceUnleashedMenu.exe for the start menu, or ForceUnleashedPC.exe to start straight away.
-4. The first time, it needs the Zig C compiler. Install it once with:  winget install zig.zig
-   Then the game's code is translated into PC code and ForceUnleashedNative.exe is built. That takes a few
-   minutes the first time; afterwards it starts in seconds.
+4. Nothing else to install. The first time, the game's code is translated into PC code and ForceUnleashedNative.exe
+   is built. That takes a few minutes; afterwards it starts in seconds.
 
 KEEPS LEARNING: when the game reaches code that wasn't translated yet, it notes it, closes, and ForceUnleashedPC.exe
 builds it in and starts the game again by itself. So it is normal that the window closes and comes back now and then.
