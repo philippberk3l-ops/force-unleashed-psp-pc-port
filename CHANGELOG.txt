@@ -1,0 +1,91 @@
+Force Unleashed PC - changes
+
+0.2.0 (22 December 2026)
+- unlock_all=1 also shows the developers' hidden "Warp Points" in the pause menu (one press up from
+  OPTIONS): each press jumps to the next place in the level, boss arenas included. A jump waits until the
+  loading of the one before is over (without that the Death Star could crash).
+- Raxus Prime 1 and 2, started from ALL LEVELS, load past their first area: the skipped opening scene stayed
+  in memory and left no room for the rest of the level.
+- Silver droids and other figures with a moving reflection are no longer white noise.
+- Reading from the disc now takes a moment, as on a PSP, so other parts of the game get their turn first.
+  Lethal Alliance, with the same engine, sometimes stayed black after a movie without this.
+- Drawing is about 25% faster at scale 2: a small shader for each kind of surface instead of one that
+  checks every setting for every pixel, and the glow effect copies only what changed.
+- Levels run at up to 30 pictures a second instead of 20 (Felucia at scale 1: 28-29 instead of 20): reading
+  the controller made the game wait for one more screen refresh in every picture.
+- No more crash when Windows is out of memory for a moment (seen once while Cloud City loaded): the game
+  waits for memory, up to 15 seconds, and says so if there is none. Picture buffers are also kept instead
+  of being made anew several times per picture.
+- Moving lightsabers no longer turn into a wide white wedge: the game's swing blur assumed 30 pictures a
+  second and grew with every slower one. It now follows the real time between pictures, and its widest
+  size is an eighth of the original (saber_blur=12 in native_settings.txt; 100 = as on the PSP).
+- fast_loading=1 (the default): loading screens draw four pictures a second and no longer wait for the
+  screen refresh, because the game loads one step per picture.
+- skip_intro=1 (the default): the two logo movies at the start are skipped.
+- The first unlock_all build drew with the slow backup renderer by mistake (missing models, black levels);
+  it is Direct3D WARP again.
+- Controllers count only while the game window is in front, as the keyboard already did.
+- The start menu has an "Unlock everything" switch (unlock_all).
+- unlock_all=1 in native_settings.txt opens everything for playtesting: all characters, arenas, game types
+  and historic missions of FORCE UNLEASHED, all costumes, lightsaber hilts and crystals, and all Force
+  powers and combos at the highest level. MULTIPLAYER in the main menu becomes ALL LEVELS, the
+  developers' own level list, which starts any story level (unlock_all=2: their longer list). What is
+  unlocked is saved when the game saves. Levels take up to a minute or two to load.
+- The version shows in the window title and on the first line of native_log.txt.
+- Processors without AVX2 (before Intel's 4th generation / AMD 2015): the build sees this and makes code
+  for any 64-bit processor (its own build folder, ForceUnleashedPC_build_x64). build.py --cpu baseline or
+  --cpu v3 chooses by hand.
+- Menu text no longer draws as black boxes (it was the wrong replacement textures, see below).
+- HD texture packs keep their transparency. tools/upscale_textures.py lost it (Pillow drops the alpha byte
+  of plain 32-bit BMPs), so the minimap was white, the shadow a dark square and text had black boxes.
+  Packs made before this: delete textures/ and run the tool again. 2D drawing with bigger replacements
+  also uses the right part of the texture. The tool can use an ONNX upscaling model (--model, untested).
+- The glow in Anakin's and Obi-Wan's missions no longer draws vertical stripes and a bright left edge.
+  When the glow buffer changed size or format, the drawing not yet copied to video memory was lost; and
+  the pass that picks one colour channel out of it read other channels above PSP resolution. That pass now
+  runs inside Direct3D: about 3 copies back to video memory per frame instead of 12.
+- NATIVE_HIDDEN=1 runs a test without a window on the screen.
+- NATIVE_GEDUMP_AT=SECONDS logs the draw calls at that moment (test runs).
+- Saves load: the game asks whether "SAVE" exists but saves into "SAVE00"; told no, it never loaded
+  its profile (Continue Game: "Load Failed") and overwrote it with an empty one. A missing save folder
+  is now looked up as a name prefix.
+- tools/unlock_all.py (now writes the right value: "owned" is the second one) switches on every unlockable item in your profile (the items the cheat codes
+  give), keeping a backup as PROFILE.PRO.bak.
+- Levels run at 25-30 frames per second instead of 12 (scale 1). A screen copy the game samples as a
+  512x512 texture made Direct3D finish all drawing and copy two effect buffers back 16 times a frame;
+  its height is now taken as the screen's. Draws with the same state are sent to Direct3D together.
+- Triangles reaching outside the PSP's 4096x4096 drawing space are skipped, as on the PSP.
+- Texture replacements are matched by the texture's pixels, not its address (Anakin drew with other
+  characters' textures).
+- NATIVE_PROFILE=1 samples where the game thread spends its time and writes it to the log.
+- PlayStation controllers without Steam: DualSense (PS5, Edge) and DualShock 4 (PS4), USB or Bluetooth,
+  read through Windows HID. Cross/Circle/Square/Triangle map one to one, L1/L2 = L, R1/R2 = R,
+  Options = START, Create/Share = SELECT. --padtest checks the report parser.
+- Levels draw their 3D world. Drawing is Direct3D 11 WARP on the processor only, never the graphics card.
+- PSP depth-clear rectangles now write the far plane in Direct3D, so character models and mission geometry
+  pass their normal depth tests instead of disappearing behind a black or white scene.
+- PSP video RAM mirrors now point to the same bytes. This keeps framebuffer textures used by the game's
+  post-processing current when it reads them through another PSP address mirror.
+- Added local high-resolution BMP texture replacements in textures/, plus NATIVE_DUMP_TEX=all and
+  tools/upscale_textures.py to build an optional pack from textures used by your own ISO.
+- User memory now follows the reserved 64 MB PSP-2000 map, so large campaign allocations fit.
+- Removed the old note claiming levels did not draw 3D; gameplay and the level renderer are present.
+- Disc patches: --discpatch FILE replaces bytes of the disc as the game reads them. tools/restore_cut.py
+  makes a patch from your own ISO (no game data is shipped).
+- Cut content: "python -I tools/restore_cut.py GAME.iso asajj-deathstar.tfup asajj-deathstar" brings back
+  the cut Asajj Ventress duel on the Death Star, in the place of the first Force Duel (Kento Nion).
+  Checked so far: the level loads and the boss bar reads "Asajj Ventress"; the fight itself isn't checked yet.
+
+0.1.0
+- First version: the PSP game (ULES00981) translated to C by static recompilation, with the runtime of the
+  Lethal Alliance PC port. The game is read from BOOT.BIN, the unencrypted copy of EBOOT.BIN on the disc.
+- The game boots to its main menu: the LucasArts and Krome logo movies (scePsmfPlayer), the autosave
+  notice, Press START and the menus, drawn with Direct3D 11 WARP on the processor.
+- New system calls: the movie player, ATRAC3plus sound files, the message box, sleep/wake-up and message
+  boxes, more file calls.
+- Test switches: --shots N saves native_shot_<seconds>.bmp every N seconds; the test timer's own
+  screenshot (native_shot.bmp) is now taken by the game thread, so it no longer crashes.
+- Xbox controllers (XInput): A = Cross (confirms, as on European PSPs), B = Circle, X = Square, Y = Triangle,
+  Start = START, Back = SELECT, LB/LT = L, RB/RT = R, d-pad, left stick = the PSP's stick. Unplugged
+  controller slots are checked once a second instead of every frame. Test switch --xpad "a@28,start@45"
+  feeds a made-up controller through the same mapping.
