@@ -14,13 +14,14 @@ HOW TO INSTALL: you need ForceUnleashedPC.exe and your own copy of the game as a
 KEEPS LEARNING: when the game reaches code that wasn't translated yet, it notes it, closes, and ForceUnleashedPC.exe
 builds it in and starts the game again by itself. So it is normal that the window closes and comes back now and then.
 
-PROCESSOR: it needs AVX2 and FMA (Intel Core from the 4th generation, 2013, on; AMD from 2015 on, and every Ryzen).
+PROCESSOR: best with AVX2 and FMA (Intel Core from the 4th generation, 2013, on; AMD from 2015 on, and every Ryzen).
 The processor draws the picture (no graphics card is used), so a bigger picture size costs speed.
 
 CONTROLS: keyboard (WASD move, arrows d-pad, K/Space Cross, L Circle, J Square, I Triangle, Q/E L/R, Enter Start,
-Backspace Select) or an Xbox controller. A PS5 DualSense works through Steam Input with the Gamepad layout:
-Cross/Circle/Square/Triangle map to the matching PSP buttons, L1/R1 and L2/R2 to L/R, Options to Start,
-Create to Select, and the left stick and d-pad directly. F11 or Alt+Enter = full screen. F12 = bug report: when
+Backspace Select), an Xbox controller, or a PlayStation controller by USB or Bluetooth, without Steam: DualSense
+(PS5, also the Edge) and DualShock 4 (PS4). Cross/Circle/Square/Triangle are the same buttons as on the PSP, L1/R1
+and L2/R2 are L/R, Options is Start, Create/Share is Select. On an Xbox pad A/B/X/Y are Cross/Circle/Square/Triangle.
+F11 or Alt+Enter = full screen. F12 = bug report: when
 something looks wrong, press F12 right there; a screenshot and the frame's draw list are saved in
 the game folder's bug_reports folder. The start menu's Controls page lists them all.
 
@@ -31,6 +32,11 @@ The images are made from your own ISO and are not included. Upscaling smooths th
 add details that were not in the PSP textures.
 
 SETTINGS: in the start menu, or in native_settings.txt next to the game.
+
+UNLOCK EVERYTHING: the switch in the start menu (unlock_all=1) opens all characters, arenas, missions, costumes,
+hilts, crystals and Force powers. MULTIPLAYER in the main menu becomes ALL LEVELS, a list that starts any story level,
+and the pause menu gets WARP POINTS (one press up from OPTIONS): each press jumps to the next place in the level.
+What is unlocked is saved when the game saves, so keep a copy of ForceUnleashedPC_saves if you want your old progress.
 
 FILES IT MAKES next to the ISO: ForceUnleashedPC_update (the translator and runtime), ForceUnleashedPC_recomp and
 ForceUnleashedPC_build (the translated code and the build), ForceUnleashedNative.exe, native_settings.txt,

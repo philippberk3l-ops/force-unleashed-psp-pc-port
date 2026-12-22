@@ -162,7 +162,7 @@ void test_weak(int report)      /* 0 = weaken, 1 = list, 2 = go to the strongest
     if (report == 2 && g_prey) g_hunt = 1;
 }
 
-/* A level started from ALL LEVELS may skip its opening scene (Raxus Prime 2). The level's script takes the
+/* A level started from ALL LEVELS may skip its opening scene (Raxus Prime 1 and 2). The level's script takes the
    scene's pieces out of memory when the scene ends, so they would stay, and no other piece of the level
    would find room. Here the game's own function takes them out once the player is walking about.
    Piece manager 08C81F70: +0C slots (80 bytes: +00 number +04 data +08 piece +0C state, 2 = loaded), +10 their count.
@@ -185,7 +185,7 @@ static void unload_opening(CPU *c)
         for (u32 i = 0; i < n; i++) {
             u32 piece = LW(slots + 80 * i + 8);
             const char *nm = piece_name(piece);
-            if (nm && LW(slots + 80 * i + 12) == 2 && !strncmp(nm, "RA_Chunk_", 9) && strstr(nm, "IntroCS")) found = piece;
+            if (nm && LW(slots + 80 * i + 12) == 2 && (!strncmp(nm, "RA_Chunk_", 9) || !strncmp(nm, "RP_Chunk_", 9)) && strstr(nm, "IntroCS")) found = piece;
         }
         if (!found) return;
         rt_log("unlock_all: takes the skipped opening scene out of memory (%s)", piece_name(found));
