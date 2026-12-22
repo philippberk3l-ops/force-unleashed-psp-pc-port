@@ -172,7 +172,13 @@ u32 ctrl_SetSamplingMode(CPU *c) { u32 old = g_ctrl_mode; g_ctrl_mode = A(0); re
 
 u32 ctrl_ReadBufferPositive(CPU *c)
 {
-    vblank_wait(0);                 /* the PSP samples the pad once per frame */
+    /* The PSP samples the pad once per screen refresh, and a read only waits when it already had this
+       sample. Waiting every time cost the game a whole refresh per picture (20 a second instead of 30). */
+    extern u32 g_vcount; static u32 seen = 0xFFFFFFFFu; static int always = -1;
+    if (always < 0) { const char *e = getenv("NATIVE_PAD_WAIT"); always = e ? atoi(e) : 0; }   /* 1 = the old way, 2 = both in turn, to compare */
+    extern int g_perf_turn;             /* odd and even stretches of the speed log */
+    if (always == 1 || (always == 2 && (g_perf_turn & 1)) || seen == g_vcount) vblank_wait(0);
+    seen = g_vcount;
     int n = (int)A(1);
     if (n < 1) n = 1;
     for (int i = 0; i < n; i++) {

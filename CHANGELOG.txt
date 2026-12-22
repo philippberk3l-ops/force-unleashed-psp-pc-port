@@ -1,6 +1,8 @@
 Force Unleashed PC - changes
 
 0.2.0 (22 December 2026)
+- Levels run at up to 30 pictures a second instead of 20 (Felucia at scale 1: 28-29 instead of 20): reading
+  the controller made the game wait for one more screen refresh in every picture.
 - No more crash when Windows is out of memory for a moment (seen once while Cloud City loaded): the game
   waits for memory, up to 15 seconds, and says so if there is none. Picture buffers are also kept instead
   of being made anew several times per picture.

@@ -114,6 +114,7 @@ static u32 target_bytes(Target *t) { return (u32)(t->stride * t->h * bpp_of_fb(t
 static u64 vram_hash(Target *t);
 /* With Direct3D, drawing stays in Direct3D: VRAM is written when something reads it. */
 u64 g_perf_down_us, g_perf_downs, g_perf_newrt_us, g_perf_newrts, g_perf_submit_us;
+u64 g_perf_down_nth[8];             /* the same by place in the picture: the first one waits for the scene */
 static void target_to_vram(Target *t)
 {
     if (!g_gd || !t->gd || !t->gpu_dirty) return;
@@ -121,6 +122,7 @@ static void target_to_vram(Target *t)
     u64 t0 = now_us();
     gd_target_download(t->gd, t->color);
     g_perf_down_us += now_us() - t0; g_perf_downs++;
+    { static u64 fr; static int k; if (fr != g_frame) { fr = g_frame; k = 0; } g_perf_down_nth[k & 7] += now_us() - t0; k++; }
     { void prof_readback(void *who, u32 addr, int fmt); prof_readback(__builtin_return_address(0), t->addr, t->fmt); }
     int s = t->s, h = s >> 1, W = t->w * s, bpp = bpp_of_fb(t->fmt);
     for (int y = 0; y < t->h; y++)
