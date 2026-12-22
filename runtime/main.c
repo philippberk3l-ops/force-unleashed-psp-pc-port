@@ -253,11 +253,52 @@ void debug_watch_range(u32 guest, u32 len)
 }
 
 static int g_last_chance;
+/* NATIVE_TRAP_NAN=1 (tests): every place in the game code that makes a "not a number" (0/0, root of a negative
+   number ...) is logged once, with the functions that led there. nan_arm is called again and again, because
+   each game thread has its own processor state. */
+static volatile LONG g_nan_step;
+void nan_arm(void)
+{
+    static int on = -1;
+    if (on < 0) on = getenv("NATIVE_TRAP_NAN") != NULL;
+    if (on) { unsigned m; __asm__ volatile("stmxcsr %0" : "=m"(m)); m &= ~0x81u; __asm__ volatile("ldmxcsr %0" : : "m"(m)); }
+}
+static int nan_trap(EXCEPTION_POINTERS *e)
+{
+    DWORD code = e->ExceptionRecord->ExceptionCode;
+    CONTEXT *x = e->ContextRecord;
+    if (code == EXCEPTION_SINGLE_STEP && g_nan_step) { g_nan_step = 0; x->MxCsr &= ~0x81u; return 1; }
+    if (code != EXCEPTION_FLT_INVALID_OPERATION && code != 0xC00002B4 && code != 0xC00002B5) return 0;
+    static u8 *seen[256]; static int n;
+    u8 *at = (u8 *)e->ExceptionRecord->ExceptionAddress; int i = 0;
+    while (i < n && seen[i] != at) i++;
+    if (i == n && n < 256) {
+        seen[n++] = at;
+        char b[600]; CPU *c = g_cur_safe();
+        int k = snprintf(b, sizeof b, "nan %d: %s ra=%08X code", n, where(at), c ? c->r[31] : 0);
+        for (int j = 0; j < 8; j++) k += snprintf(b + k, sizeof b - k, " %02X", at[j]);
+        k += snprintf(b + k, sizeof b - k, " <");
+        u8 **sp = (u8 **)x->Rsp;
+        for (int j = 0, shown = 0; j < 900 && shown < 14 && k < (int)sizeof b - 40; j++)
+            if (sp[j] >= g_image_lo && sp[j] < g_image_hi) {
+                const char *w = where(sp[j]);
+                if (!strncmp(w, "game function ", 14)) { k += snprintf(b + k, sizeof b - k, " %.8s", w + 14); shown++; }
+            }
+        { float *q = (float *)(MEM + 0x08C81BD0), *z = (float *)(MEM + 0x08C40898); rt_log("   step %g, frame %g, clock %g, factors %g %g, depth %d", z[0], z[1], now_us() / 1e6, q[81], q[86], *(int *)(q + 88)); }
+        rt_log("%s", b);
+        if (c) rt_log("   f0-f31: %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g %g", c->f[0], c->f[1],
+            c->f[2], c->f[3], c->f[4], c->f[5], c->f[6], c->f[7], c->f[8], c->f[9], c->f[10], c->f[11], c->f[12], c->f[13], c->f[14], c->f[15], c->f[16],
+            c->f[17], c->f[18], c->f[19], c->f[20], c->f[21], c->f[22], c->f[23], c->f[24], c->f[25], c->f[26], c->f[27], c->f[28], c->f[29], c->f[30], c->f[31]);
+    }
+    x->MxCsr |= 0x80; g_nan_step = 1; x->EFlags |= 0x100;      /* do this one instruction without the trap */
+    return 1;
+}
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *e);
 static LONG WINAPI on_last_chance(EXCEPTION_POINTERS *e) { g_last_chance = 1; return on_crash(e); }
 static LONG WINAPI on_crash(EXCEPTION_POINTERS *e)
 {
     DWORD code = e->ExceptionRecord->ExceptionCode;
+    if (nan_trap(e)) return EXCEPTION_CONTINUE_EXECUTION;
     if (code == STATUS_GUARD_PAGE_VIOLATION && g_nwatch) {
         u8 *at = (u8 *)e->ExceptionRecord->ExceptionInformation[1];
         u32 ga = (u32)(at - MEM);
