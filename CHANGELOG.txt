@@ -1,6 +1,13 @@
 Force Unleashed PC - changes
 
 0.2.0 (22 December 2026)
+- fast_loading=1 (the default): loading screens draw four pictures a second and no longer wait for the
+  screen refresh, because the game loads one step per picture.
+- skip_intro=1 (the default): the two logo movies at the start are skipped.
+- The first unlock_all build drew with the slow backup renderer by mistake (missing models, black levels);
+  it is Direct3D WARP again.
+- Controllers count only while the game window is in front, as the keyboard already did.
+- The start menu has an "Unlock everything" switch (unlock_all).
 - unlock_all=1 in native_settings.txt opens everything for playtesting: all characters, arenas, game types
   and historic missions of FORCE UNLEASHED, all costumes, lightsaber hilts and crystals, and all Force
   powers and combos at the highest level. MULTIPLAYER in the main menu becomes ALL LEVELS, the

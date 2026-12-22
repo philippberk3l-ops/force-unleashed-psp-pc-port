@@ -31,7 +31,9 @@ The launcher builds the game and starts it, and builds again by itself whenever 
 
 `menu.c` is a start menu laid out like the Battlefront III PC launcher (LAUNCH, settings, controls, controller support), with settings (picture size and shape, smooth textures, full screen, language) that starts the launcher. Its first lines show how to build it.
 
-**Playtesting:** `unlock_all=1` in `native_settings.txt` opens every character, arena, mission, costume, hilt, crystal, Force power and combo, and turns MULTIPLAYER in the main menu into ALL LEVELS, a list that starts any story level (`runtime/unlock.c`).
+**Playtesting:** `unlock_all=1` in `native_settings.txt` opens every character, arena, mission, costume, hilt, crystal, Force power and combo, and turns MULTIPLAYER in the main menu into ALL LEVELS, a list that starts any story level (`runtime/unlock.c`). The bonus missions are under FORCE UNLEASHED: move left on *Scenario* to Historic Mission, then choose the *Location*.
+
+**Waiting less:** `skip_intro=1` skips the logo movies and `fast_loading=1` shortens the loading screens. Both are on unless you set them to 0.
 
 ## Features
 

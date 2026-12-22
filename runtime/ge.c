@@ -1518,11 +1518,16 @@ static void do_prim(u32 data)
 {
     g_perf_prims++;
     int type = (data >> 16) & 7, count = data & 0xFFFF;
-    g_prims++;
+    g_prims++; g_frame_prims++;
     if (!count) return;
     u32 vt = cmd[0x12];
     VFmt f = vfmt_decode(vt);
     int idxfmt = (vt >> 11) & 3;
+    if (g_ge_skip) {                                    /* fast loading: only move the pointers on */
+        if (idxfmt) iaddr += (u32)count * (idxfmt == 1 ? 1 : idxfmt == 2 ? 2 : 4);
+        else vaddr += (u32)count * (u32)(f.size * (f.nm > 1 ? f.nm : 1));
+        return;
+    }
     int through = f.through;
     setup_raster();
     static Vtx vb[65536];

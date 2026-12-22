@@ -57,6 +57,9 @@ int  run_callbacks(void);
 void notify_callback(u32 id, u32 arg);
 u32  kalloc_user(u32 size, int high, const char *what);   /* guest memory for the runtime */
 void vblank_wait(int cb);
+extern int g_fast_load, g_ge_skip;   /* a loading screen is up; do not draw this frame (hle.c) */
+extern u32 g_frame_prims;            /* draws since the last flip */
+extern u64 g_last_read;              /* when the game last read from the disc */
 extern u32 g_vcount;
 
 /* io.c: the ISO and file system */
@@ -93,6 +96,8 @@ typedef struct {
     int log_hle;        /* log every system call */
     int unlock_all;     /* every unlockable item is unlocked (unlock.c) */
     int renderer;       /* always 1 (Direct3D WARP); the built-in renderer is only the backup when WARP fails */
+    int skip_intro;     /* the two logo movies end at once */
+    int fast_loading;   /* loading screens: few pictures, no waiting for the screen refresh */
 } Settings;
 extern Settings g_set;
 void settings_load(void);

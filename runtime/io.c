@@ -283,6 +283,7 @@ static s64 do_read(u32 fd, u32 buf, u32 n)
         if (f->pos >= f->size) return 0;
         if (f->pos + n > f->size) n = (u32)(f->size - f->pos);
         iso_read((u64)f->lba * 2048 + f->pos, PTR(buf), n);
+        g_last_read = now_us();
         f->pos += n;
         return n;
     }

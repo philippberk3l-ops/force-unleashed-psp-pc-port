@@ -382,7 +382,8 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
     if (b & (1u << 30)) ax -= 127;
     if (b & (1u << 31)) ax += 127;
     b &= 0x0FFFFFFF;
-    if (GetForegroundWindow() == g_hwnd) {
+    int active = GetForegroundWindow() == g_hwnd;   /* keys and controllers count only while the game is in front */
+    if (active) {
         /* keyboard: WASD move, arrows d-pad, J/K/L/I = Square/Cross/Circle/Triangle */
         if (g_keys['W']) ay -= 127;
         if (g_keys['S']) ay += 127;
@@ -409,10 +410,10 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
         if (!m) m = LoadLibraryA("xinput9_1_0.dll");
         if (m) g_xinput = (XInputGetStateFn)GetProcAddress(m, "XInputGetState");
     }
-    { void pspad_read(u32 *, u8 *, u8 *, u8 *, u8 *); pspad_read(&b, lx, ly, rx, ry); }   /* DualSense / DualShock 4 */
+    if (active) { void pspad_read(u32 *, u8 *, u8 *, u8 *, u8 *); pspad_read(&b, lx, ly, rx, ry); }   /* DualSense / DualShock 4 */
     XPad fake;
     if (xpad_script(&fake)) { b |= map_xpad(&fake, lx, ly, rx, ry); *buttons = b; return; }
-    if (g_xinput) {
+    if (g_xinput && active) {
         /* XInputGetState is slow on an empty slot, so slots without a pad are tried once a second */
         static DWORD missing_since[4];
         DWORD now = GetTickCount();

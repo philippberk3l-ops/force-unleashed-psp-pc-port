@@ -604,6 +604,8 @@ u32 psmfplayer_Create(CPU *c)
     return 0;
 }
 
+static int g_pp_skip;                                 /* skip_intro: this is a logo, end it at once */
+
 u32 psmfplayer_SetPsmf(CPU *c)
 {
     const char *name = (const char *)PTR(A(1));
@@ -612,6 +614,7 @@ u32 psmfplayer_SetPsmf(CPU *c)
     const char *p = colon ? colon + 1 : name;
     if (*p == '/') snprintf(path, sizeof path, "%s", p);
     else snprintf(path, sizeof path, "/PSP_GAME/USRDIR/%s", p);
+    g_pp_skip = g_set.skip_intro && (strstr(path, "LucasLogo") || strstr(path, "KromeLogo"));
     u32 size = 0;
     u8 *data = iso_read_whole(path, &size);
     if (!data || size < 0x800) { rt_log("movie player: %s not found", name); free(data); return ERR_NOT_FOUND_FILE; }
@@ -715,6 +718,10 @@ u32 psmfplayer_GetVideoData(CPU *c)
         if (!g_pp_has_audio) break;
         if (g_pp_next_vpts > g_pp_apts) break;
         break;                                       /* at most one picture per call */
+    }
+    if (g_pp_skip && g_frames_in) {                  /* skip_intro: one picture, then the end of the movie */
+        g_pp_video_done = g_pp_audio_done = 1; g_pp_loop = 0;
+        for (int i = 0; i < g_v.nm; i++) if (g_v.m[i].pts != (u64)-1 && g_v.m[i].pts > g_pp_vpts) g_pp_vpts = g_v.m[i].pts;
     }
     if (dst && g_pp_have_pic) pp_copy_picture(dst, stride);
     SW(vd + 8, (u32)g_pp_vpts);

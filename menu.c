@@ -25,13 +25,13 @@ static HANDLE game;                       /* the started launcher, while it runs
 static int hover = -1;
 static int page;                          /* 0 play, 1 settings, 2 updates, 3 controls */
 
-static int scale_sel = 2, wide_sel, smooth_sel = 1, full_sel, lang_sel = 1;
+static int scale_sel = 2, wide_sel, smooth_sel = 1, full_sel, unlock_sel, lang_sel = 1;
 static wchar_t last_when[64], last_why[200], cpu_name[128], built_when[64], iso_name[260];
 static int has_avx2, built, update_waiting;
 
 enum { B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_PLAY, B_LOG, B_FOLDER, B_CLEAN,
        B_SC1, B_SC2, B_SC3, B_SC4, B_WS0, B_WS1, B_SM1, B_SM0, B_WIN, B_FULL,
-       B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_MIN, B_CLOSE, B_N };
+       B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_CK_UNLOCK, B_MIN, B_CLOSE, B_N };
 /* left, top, width, height at 96 dpi; and the page each one is on (-1: all) */
 static const struct { int x, y, w, h, page; } box[B_N] = {
     {22, 140, 196, 44, -1}, {22, 196, 196, 44, -1}, {22, 252, 196, 44, -1}, {22, 308, 196, 44, -1},
@@ -42,7 +42,7 @@ static const struct { int x, y, w, h, page; } box[B_N] = {
     {MX, 346, 230, 38, 1}, {MX + 240, 346, 230, 38, 1},
     {MX, 430, 230, 38, 1}, {MX + 240, 430, 230, 38, 1},
     {MX, 514, 120, 38, 1}, {MX + 130, 514, 120, 38, 1}, {MX + 260, 514, 120, 38, 1}, {MX + 390, 514, 120, 38, 1}, {MX + 520, 514, 120, 38, 1},
-    {MX, 236, 120, 22, 0}, {MX + 130, 236, 110, 22, 0}, {MX + 250, 236, 150, 22, 0},
+    {MX, 236, 120, 22, 0}, {MX + 130, 236, 110, 22, 0}, {MX + 250, 236, 150, 22, 0}, {MX + 410, 236, 170, 22, 0},
     {W0 - 92, 6, 40, 32, -1}, {W0 - 48, 6, 40, 32, -1},
 };
 
@@ -86,6 +86,8 @@ static const char defaults[] =
     "# language: 1 English, 2 French, 3 Spanish, 4 German, 5 Italian\nlanguage=1\n"
     "# confirm_cross: 1 = Cross confirms, Circle cancels\nconfirm_cross=1\n"
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
+                  "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
+                  "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
     "# args: start-up options for the game, such as -lang en\nargs=\n"
     "log_hle=0\n";
 
@@ -126,6 +128,7 @@ static void load_settings(void)
     wide_sel = get_setting(b, "widescreen", 0) != 0;
     smooth_sel = get_setting(b, "smooth", 1) != 0;
     full_sel = get_setting(b, "fullscreen", 0) != 0;
+    unlock_sel = get_setting(b, "unlock_all", 0);
     lang_sel = get_setting(b, "language", 1);
     if (lang_sel < 1 || lang_sel > 5) lang_sel = 1;
 }
@@ -415,6 +418,7 @@ static void click(int b)
     case B_CK_FULL: full_sel = !full_sel; set_setting("fullscreen", full_sel); break;
     case B_CK_WIDE: wide_sel = !wide_sel; set_setting("widescreen", wide_sel); break;
     case B_CK_SMOOTH: smooth_sel = !smooth_sel; set_setting("smooth", smooth_sel); break;
+    case B_CK_UNLOCK: unlock_sel = !unlock_sel; set_setting("unlock_all", unlock_sel); break;
     case B_MIN: ShowWindow(wnd, SW_MINIMIZE); break;
     case B_CLOSE: DestroyWindow(wnd); break;
     }
@@ -521,6 +525,7 @@ static void page_play(HDC dc)
     checkbox(dc, B_CK_FULL, L"Full screen", full_sel);
     checkbox(dc, B_CK_WIDE, L"Fill 16:9", wide_sel);
     checkbox(dc, B_CK_SMOOTH, L"Smooth textures", smooth_sel);
+    checkbox(dc, B_CK_UNLOCK, L"Unlock everything", unlock_sel != 0);
     choice(dc, B_LOG, L"Open log  \x25B8", 0);
     choice(dc, B_FOLDER, L"Open folder  \x25B8", 0);
     if (running) ONE(MX, 340, L"The game is running. Close it to start it again.", 14, 400, TEAL);

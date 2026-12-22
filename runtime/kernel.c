@@ -447,7 +447,8 @@ void kernel_tick(void)
 
 void vblank_wait(int cb)
 {
-    thread_wait(W_VBLANK, 0, 0, cb);
+    if (g_fast_load) thread_wait(W_DELAY, 0, 200, cb);      /* a loading screen: no need to wait for the refresh */
+    else thread_wait(W_VBLANK, 0, 0, cb);
 }
 
 /* ------------------------------------------------------------------ the scheduler */

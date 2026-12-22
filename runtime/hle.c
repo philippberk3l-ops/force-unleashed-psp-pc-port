@@ -12,7 +12,8 @@ typedef u32 (*HleFn)(CPU *c);
 
 u32 g_module_uid;
 char g_set_args[256];
-Settings g_set = { 2, 0, 1, 0, 1, 80, 0, 1 };
+/* by name: filled in by position, a new field once moved "renderer" to 0 (the slow backup renderer) */
+Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1 };
 static int g_language = 1, g_confirm_cross = 1;
 
 /* The options the game is started with: none. The Force Unleashed's BOOT.BIN is the game itself
@@ -40,6 +41,8 @@ void settings_load(void)
                   "# language: 1 English, 3 Spanish, 5 Italian\nlanguage=1\n"
                   "# confirm_cross: 1 = Cross confirms, Circle cancels\nconfirm_cross=1\n"
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
+                  "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
+                  "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
                   "# args: start-up options for the game (none are needed)\nargs=\n"
                   "log_hle=0\n", f);
             fclose(f);
@@ -63,9 +66,12 @@ void settings_load(void)
         else if (!strcmp(line, "confirm_cross")) g_confirm_cross = n;
         else if (!strcmp(line, "args")) snprintf(g_set_args, sizeof g_set_args, "%s", v);
         else if (!strcmp(line, "log_hle")) g_set.log_hle = n;
+        else if (!strcmp(line, "skip_intro")) g_set.skip_intro = n;
+        else if (!strcmp(line, "fast_loading")) g_set.fast_loading = n;
         else if (!strcmp(line, "unlock_all")) g_set.unlock_all = n;
     }
     fclose(f);
+    if (getenv("NATIVE_FAST_LOADING")) g_set.fast_loading = atoi(getenv("NATIVE_FAST_LOADING"));   /* test runs */
     if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 4 ? 4 : n; }   /* test runs */
 }
 
@@ -74,10 +80,38 @@ void settings_load(void)
 static u32 g_fb_addr = 0x04000000u, g_fb_stride = 512, g_fb_fmt = 3;
 static u32 g_shown[4];
 
+/* Loading screens. The game loads one step per picture, and each picture used to wait for the drawing
+   and for the screen refresh. While it reads the disc and draws next to nothing (the swirl is about 25
+   draws, a level is hundreds) only four pictures a second are drawn, and nothing waits. */
+int g_fast_load, g_ge_skip;
+u32 g_frame_prims;
+u64 g_last_read;
+
+/* at every flip; returns 1 if the picture just finished was not drawn */
+static int loading_flip(void)
+{
+    static int calm; static u64 drawn, since;
+    int skipped = g_ge_skip;
+    u64 now = now_us();
+    u64 quiet = now - g_last_read;          /* after the last read the swirl stays up while the level is set up */
+    int swirl = g_fast_load && g_frame_prims >= 20 && g_frame_prims <= 30 && quiet < 15000000;
+    calm = (g_frame_prims <= 60 && quiet < 1500000) || swirl ? calm + 1 : 0;
+    if (getenv("NATIVE_LOG_FLIPS")) { static u64 l; if (now - l > 500000) { l = now; rt_log("flip: %u draws, last read %.2f s ago, calm %d, fast %d", g_frame_prims, (now - g_last_read) / 1e6, calm, g_fast_load); } }
+    g_frame_prims = 0;
+    int fast = g_set.fast_loading && g_last_read && calm >= 8;
+    if (fast && !g_fast_load) since = now;
+    if (!fast && g_fast_load && now - since > 3000000) rt_log("fast loading: %.1f s", (now - since) / 1e6);
+    g_fast_load = fast;
+    if (!skipped) drawn = now;
+    g_ge_skip = fast && now - drawn < 250000;
+    return skipped;
+}
+
 u32 disp_SetMode(CPU *c) { return 0; }
 u32 disp_SetFrameBuf(CPU *c)
 {
     g_perf_flips++;
+    if (loading_flip()) return 0;           /* nothing new in that buffer: keep the last picture up */
     { extern int ge_dumping(void); if (ge_dumping()) rt_log("flip -> %08X stride %d format %d sync %d", A(0), A(1), A(2), A(3)); }
     if (A(0)) { g_fb_addr = A(0); g_fb_stride = A(1); g_fb_fmt = A(2); }
     if (A(0)) { int i; for (i = 0; i < 4 && g_shown[i] && g_shown[i] != (0x04000000u | (A(0) & 0x1FFFFF)); i++); if (i < 4) g_shown[i] = 0x04000000u | (A(0) & 0x1FFFFF); }
