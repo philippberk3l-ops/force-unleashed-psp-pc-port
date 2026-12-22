@@ -329,28 +329,30 @@ static u32 map_xpad(const XPad *p, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
 /* --xpad "a@28,start@45,lt@50,lup@55": a made-up Xbox controller for test runs, fed through map_xpad
    like a real one. Names: a b x y start back lb rb lt rt up down left right lup ldown lleft lright;
    each is held for a quarter second at its time. */
-static struct { double at; WORD btn; int lt, rt, lx, ly; } g_xs[64];
+typedef struct { double at; WORD btn; int lt, rt, lx, ly; } XPress;
+static XPress g_xs[256];
 static int g_nxs;
 static double g_xs_t0;
 
-void xpad_script_set(const char *spec)
-{
-    static const struct { const char *n; WORD b; int lt, rt, lx, ly; } names[] = {
+static const struct { const char *n; WORD b; int lt, rt, lx, ly; } g_xnames[] = {
         {"a", 0x1000}, {"b", 0x2000}, {"x", 0x4000}, {"y", 0x8000}, {"start", 0x0010}, {"back", 0x0020},
         {"lb", 0x0100}, {"rb", 0x0200}, {"lt", 0, 255}, {"rt", 0, 0, 255}, {"up", 0x0001}, {"down", 0x0002},
         {"left", 0x0004}, {"right", 0x0008}, {"lup", 0, 0, 0, 0, 32767}, {"ldown", 0, 0, 0, 0, -32768},
         {"lleft", 0, 0, 0, -32768}, {"lright", 0, 0, 0, 32767}};
-    char buf[1024];
+
+void xpad_script_set(const char *spec)
+{
+    char buf[4096];
     snprintf(buf, sizeof buf, "%s", spec);
     g_xs_t0 = now_s();
-    for (char *tok = strtok(buf, ","); tok && g_nxs < 64; tok = strtok(NULL, ",")) {
+    for (char *tok = strtok(buf, ","); tok && g_nxs < 256; tok = strtok(NULL, ",")) {
         char *at = strchr(tok, '@');
         if (!at) continue;
         *at = 0;
-        for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
-            if (!_stricmp(tok, names[i].n)) {
-                g_xs[g_nxs].at = atof(at + 1); g_xs[g_nxs].btn = names[i].b; g_xs[g_nxs].lt = names[i].lt;
-                g_xs[g_nxs].rt = names[i].rt; g_xs[g_nxs].lx = names[i].lx; g_xs[g_nxs].ly = names[i].ly; g_nxs++;
+        for (size_t i = 0; i < sizeof g_xnames / sizeof g_xnames[0]; i++)
+            if (!_stricmp(tok, g_xnames[i].n)) {
+                g_xs[g_nxs].at = atof(at + 1); g_xs[g_nxs].btn = g_xnames[i].b; g_xs[g_nxs].lt = g_xnames[i].lt;
+                g_xs[g_nxs].rt = g_xnames[i].rt; g_xs[g_nxs].lx = g_xnames[i].lx; g_xs[g_nxs].ly = g_xnames[i].ly; g_nxs++;
             }
     }
     rt_log("controller script: %d presses", g_nxs);
@@ -369,6 +371,58 @@ static int xpad_script(XPad *p)
             if (g_xs[i].lx) p->lx = (SHORT)g_xs[i].lx;
             if (g_xs[i].ly) p->ly = (SHORT)g_xs[i].ly;
         }
+    return 1;
+}
+
+/* NATIVE_LIVE=FILE, for test runs: new lines in the file are carried out while the game runs, one after the other.
+   "a 0.3" or "lup+x 2" holds buttons for so many seconds (0.2 without a number), "wait 5", "shot NAME" (NAME.bmp),
+   "r ADDR COUNT" writes words of PSP memory to the log, "w ADDR VALUE.." changes them (hex; 1.5 = a float),
+   "ram NAME" saves the user memory, "warps" lists the level's warp points and "warp N" jumps to one. */
+static int live_pad(XPad *p)
+{
+    static const char *path; static long pos; static double next_look, until; static XPress cur; static char line[512];
+    if (!path) { path = getenv("NATIVE_LIVE"); if (!path) path = ""; }
+    if (!*path) return 0;
+    double t = now_s();
+    memset(p, 0, sizeof *p);
+    while (t >= until) {
+        memset(&cur, 0, sizeof cur);
+        if (t < next_look) return 1;
+        FILE *f = fopen(path, "rb");
+        int got = 0;
+        if (f) {
+            fseek(f, pos, SEEK_SET);
+            if (fgets(line, sizeof line, f) && strchr(line, '\n')) { pos = ftell(f); got = 1; }
+            fclose(f);
+        }
+        if (!got) { next_look = t + 0.05; return 1; }
+        char what[64] = "", arg[64] = ""; int used = 0;
+        sscanf(line, "%63s%n %63s", what, &used, arg);
+        rt_log("live: %.*s", (int)strcspn(line, "\r\n"), line);
+        if (!strcmp(what, "wait")) until = t + atof(arg);
+        else if (!strcmp(what, "shot")) { char nm[80]; snprintf(nm, sizeof nm, "%s.bmp", arg); video_screenshot(nm); }
+        else if (!strcmp(what, "warp")) { void warp_request(int); warp_request(atoi(arg)); }
+        else if (!strcmp(what, "warps")) { void warp_list(void); warp_list(); }
+        else if (!strcmp(what, "ram")) { FILE *o = fopen(arg, "wb"); if (o) { fwrite(PTR(0x08800000u), 1, 56u << 20, o); fclose(o); } }
+        else if (!strcmp(what, "r") || !strcmp(what, "w")) {
+            u32 a = (u32)strtoul(arg, NULL, 16) & ~3u; char *q = strstr(line + used, arg) + strlen(arg);
+            if (a < 0x08800000u || a >= 0x0BF00000u) continue;
+            if (*what == 'r') for (int n = atoi(q); n > 0; n -= 4, a += 16) {
+                float v[4]; for (int i = 0; i < 4; i++) { u32 w = LW(a + 4 * i); memcpy(&v[i], &w, 4); }
+                rt_log("%08X: %08X %08X %08X %08X | %g %g %g %g", a, LW(a), LW(a + 4), LW(a + 8), LW(a + 12), v[0], v[1], v[2], v[3]);
+            } else for (char *k = strtok(q, " \r\n"); k; k = strtok(NULL, " \r\n"), a += 4) {
+                u32 w; float v = (float)atof(k);
+                if (strchr(k, '.')) memcpy(&w, &v, 4); else w = (u32)strtoul(k, NULL, 16);
+                SW(a, w);
+            }
+        }
+        else for (char *k = strtok(what, "+"); k; k = strtok(NULL, "+"))
+            for (size_t i = 0; i < sizeof g_xnames / sizeof g_xnames[0]; i++) if (!_stricmp(k, g_xnames[i].n)) {
+                cur.btn |= g_xnames[i].b; cur.lt |= g_xnames[i].lt; cur.rt |= g_xnames[i].rt; cur.lx += g_xnames[i].lx; cur.ly += g_xnames[i].ly;
+                until = t + (*arg ? atof(arg) : 0.2);
+            }
+    }
+    if (t < until - 0.0) { p->buttons = cur.btn; p->lt = (BYTE)cur.lt; p->rt = (BYTE)cur.rt; p->lx = (SHORT)cur.lx; p->ly = (SHORT)cur.ly; }
     return 1;
 }
 
@@ -412,7 +466,7 @@ void input_read(u32 *buttons, u8 *lx, u8 *ly, u8 *rx, u8 *ry)
     }
     if (active) { void pspad_read(u32 *, u8 *, u8 *, u8 *, u8 *); pspad_read(&b, lx, ly, rx, ry); }   /* DualSense / DualShock 4 */
     XPad fake;
-    if (xpad_script(&fake)) { b |= map_xpad(&fake, lx, ly, rx, ry); *buttons = b; return; }
+    if (live_pad(&fake) || xpad_script(&fake)) { b |= map_xpad(&fake, lx, ly, rx, ry); *buttons = b; return; }
     if (g_xinput && active) {
         /* XInputGetState is slow on an empty slot, so slots without a pad are tried once a second */
         static DWORD missing_since[4];

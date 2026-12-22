@@ -414,6 +414,28 @@ static void on_vblank(void)
     perf_report();
 }
 
+/* a thread that would get to run if t waits */
+static int others_ready(const Thread *t)
+{
+    for (int i = 0; i < g_nthreads; i++) {
+        const Thread *o = g_threads[i];
+        if (o && o != t && o->status == T_READY && !o->suspended && o->prio >= t->prio) return 1;
+    }
+    return 0;
+}
+
+/* A read from the disc takes time on a PSP, and the threads below the reading one run meanwhile. Games
+   count on it: Lethal Alliance, with the same engine, starts its movie reading thread and only then sets
+   the number of bytes read to 0; with reads that take no time the screen stayed black after a movie. The wait ends only after another thread has
+   run, however late the PC is; when no thread is ready there is no wait, so loading stays fast. */
+void thread_let_others(u32 us)
+{
+    if (!g_cur || !others_ready(g_cur)) return;
+    g_cur->behind = 1;
+    thread_wait(W_DELAY, 0, us, 0);
+    if (g_cur->behind) g_cur->behind = 0;
+}
+
 static u64 time_events(void)
 {
     u64 now = now_us(), next = g_next_vblank;
@@ -426,6 +448,7 @@ static u64 time_events(void)
     for (int i = 0; i < g_nthreads; i++) {
         Thread *t = g_threads[i];
         if (!t || t->status != T_WAIT || !t->wake_at) continue;
+        if (t->behind) { if (others_ready(t)) continue; t->behind = 0; }
         if (now >= t->wake_at) {
             u32 r = t->wait_type == W_DELAY ? 0 : ERR_WAIT_TIMEOUT;
             t->wake_at = 0;
@@ -466,6 +489,8 @@ void kernel_run(void)
         u64 next = time_events();
         Thread *t = pick_ready();
         if (t) {
+            for (int i = 0; i < g_nthreads; i++)
+                if (g_threads[i] && g_threads[i]->behind && g_threads[i] != t && t->prio >= g_threads[i]->prio) g_threads[i]->behind = 0;
             g_cur = t;
             t->status = T_RUNNING;
             SwitchToFiber(t->fiber);

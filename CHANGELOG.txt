@@ -1,6 +1,10 @@
 Force Unleashed PC - changes
 
 0.2.0 (22 December 2026)
+- unlock_all=1 also shows the developers' hidden "Warp Points" in the pause menu (one press up from
+  OPTIONS): each press jumps to the next place in the level, boss arenas included.
+- Reading from the disc now takes a moment, as on a PSP, so other parts of the game get their turn first.
+  Lethal Alliance, with the same engine, sometimes stayed black after a movie without this.
 - Drawing is about 25% faster at scale 2: a small shader for each kind of surface instead of one that
   checks every setting for every pixel, and the glow effect copies only what changed.
 - Levels run at up to 30 pictures a second instead of 20 (Felucia at scale 1: 28-29 instead of 20): reading

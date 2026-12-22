@@ -23,6 +23,7 @@ struct Thread {
     u32 wait_id, wait_result;
     u32 wait_a, wait_b, wait_c;
     u64 wake_at, seq, wait_seq;
+    int behind;             /* waits until a thread of its own or lower priority has run (thread_let_others) */
     u32 exit_status;
     int wakeup_count;       /* sceKernelWakeupThread calls not yet used by a sleep */
     void *fiber, *dead_fiber;
@@ -42,6 +43,7 @@ void thread_exit(Thread *t, u32 status, int del);
 u32  callback_create(const char *name, u32 func, u32 arg);
 void callback_delete(u32 uid);
 void kernel_tick(void);
+void thread_let_others(u32 us);
 void kernel_quit(void);
 
 /* provided elsewhere */
