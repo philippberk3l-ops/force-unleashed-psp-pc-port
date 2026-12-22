@@ -201,6 +201,7 @@ static void to_scheduler(void)
     Thread *me = g_cur;
     SwitchToFiber(g_sched_fiber);
     g_cur = me;
+    { void nan_arm(void); nan_arm(); }
 }
 
 static void WINAPI thread_fiber(void *arg)

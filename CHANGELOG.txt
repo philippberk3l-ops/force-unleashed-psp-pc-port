@@ -1,5 +1,10 @@
 Force Unleashed PC - changes
 
+0.2.1 (22 December 2026)
+- Capes and other loose cloth are back (Darth Vader had only a short black strip under his shoulders). The
+  game's clock moved in jumps, so two pictures in a row could measure a frame time of 0, and the cloth
+  divided by it. The clock is now exact to a millionth of a second, as on the PSP.
+
 0.2.0 (22 December 2026)
 - unlock_all=1 also shows the developers' hidden "Warp Points" in the pause menu (one press up from
   OPTIONS): each press jumps to the next place in the level, boss arenas included. A jump waits until the
