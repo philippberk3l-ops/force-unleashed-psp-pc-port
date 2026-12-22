@@ -169,7 +169,9 @@ static int gd_init(void)
 
 static GdTarget *gd_target_new(int W, int H)
 {
-    GdTarget *g = calloc(1, sizeof *g);
+    int tries = 0;
+again:;
+    GdTarget *g = need_mem(1, sizeof *g);
     g->W = W; g->H = H;
     D3D11_TEXTURE2D_DESC d = {(UINT)W, (UINT)H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
@@ -182,6 +184,12 @@ static GdTarget *gd_target_new(int W, int H)
     d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->depth);
     ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, NULL, &g->dsv);
+    if (!g->rtv || !g->color_srv || !g->snap_srv || !g->dsv) {      /* out of memory: wait for some */
+        gd_target_free(g);
+        if (++tries > 60) rt_fatal("Windows has no memory left. Close other programs and start the game again.");
+        Sleep(250);
+        goto again;
+    }
     /* The PSP GE uses the conventional 0-near, 1-far depth range. A fresh target must
        start at the far plane so its first LESS/LEQUAL geometry can pass, just like a
        cleared PSP depth buffer. Starting at zero silently hides every 3D mesh. */
@@ -198,6 +206,13 @@ static void gd_target_free(GdTarget *g)
     GD_RELEASE(g->rtv); GD_RELEASE(g->dsv); GD_RELEASE(g->snap_srv); GD_RELEASE(g->color_srv);
     GD_RELEASE(g->color); GD_RELEASE(g->depth); GD_RELEASE(g->snap); GD_RELEASE(g->stage);
     free(g);
+}
+
+/* As good as new, without making it anew. */
+static void gd_target_reset(GdTarget *g)
+{
+    ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+    g->snap_stale = 1;
 }
 
 static void gd_target_upload(GdTarget *g, const u32 *px)

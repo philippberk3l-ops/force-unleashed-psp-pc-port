@@ -70,6 +70,7 @@ static void ge_flush_r(int why);
 static int g_gd;                          /* 1: drawing with Direct3D WARP */
 struct GdTarget; struct GdTex;
 static struct GdTarget *gd_target_new(int W, int H);
+static void gd_target_reset(struct GdTarget *g);
 static void gd_target_free(struct GdTarget *g);
 static void gd_target_upload(struct GdTarget *g, const u32 *px);
 static void gd_target_download(struct GdTarget *g, u32 *px);
@@ -192,6 +193,20 @@ static void sync_targets_overlapping(u32 lo, u32 hi, int to_vram)
     }
 }
 
+/* Memory that must be there: when Windows has none left for a moment (another program is building or
+   loading something big), wait for it instead of drawing into nothing. */
+static void *need_mem(size_t n, size_t size)
+{
+    for (int i = 0; i < 60; i++) {
+        void *p = calloc(n, size);
+        if (p) return p;
+        if (!i) rt_log("GE: out of memory (%zu bytes), waiting for Windows to free some", n * size);
+        Sleep(250);
+    }
+    rt_fatal("Windows has no memory left. Close other programs and start the game again.");
+    return NULL;
+}
+
 static Target *get_target(u32 addr, int stride, int fmt)
 {
     addr = 0x04000000u | (addr & 0x1FFFFF);
@@ -217,8 +232,8 @@ static Target *get_target(u32 addr, int stride, int fmt)
         }
         if (!t) { t = old; target_to_vram(t); }
     }
-    free(t->color); free(t->depth);
-    if (t->gd) gd_target_free(t->gd);
+    /* The glow pass changes one target's format several times a frame: keep the buffers if the size stays. */
+    Target was = *t;
     memset(t, 0, sizeof *t);
     t->addr = addr; t->stride = stride ? stride : 512; t->fmt = fmt; t->s = want;
     t->post_draws = post_draws; t->not_post = not_post;     /* a new format is still the same effect buffer */
@@ -228,9 +243,18 @@ static Target *get_target(u32 addr, int stride, int fmt)
     if (t->addr + target_bytes(t) > 0x04200000u) t->h = (int)((0x04200000u - t->addr) / (u32)(t->stride * bpp_of_fb(fmt)));
     if (t->h < 1) t->h = 1;
     t->write_version = ++g_target_write_clock;
-    t->color = calloc((size_t)t->w * t->s * t->h * t->s, 4);
-    t->depth = calloc((size_t)t->w * t->s * t->h * t->s, 2);
-    if (g_gd) t->gd = gd_target_new(t->w * t->s, t->h * t->s);
+    size_t npx = (size_t)t->w * t->s * t->h * t->s;
+    if (was.color && was.w * was.s == t->w * t->s && was.h * was.s == t->h * t->s) {
+        t->color = was.color; t->depth = was.depth; t->gd = was.gd;
+        memset(t->depth, 0, npx * 2);
+        if (t->gd) gd_target_reset(t->gd);
+    } else {
+        free(was.color); free(was.depth);
+        if (was.gd) gd_target_free(was.gd);
+        t->color = need_mem(npx, 4);
+        t->depth = need_mem(npx, 2);
+    }
+    if (g_gd && !t->gd) t->gd = gd_target_new(t->w * t->s, t->h * t->s);
     vram_to_target(t);
     t->last_used = g_frame;
     g_perf_newrt_us += now_us() - nt0; g_perf_newrts++;
