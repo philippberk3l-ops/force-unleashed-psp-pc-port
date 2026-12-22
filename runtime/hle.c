@@ -192,7 +192,7 @@ u32 ctrl_ReadBufferPositive(CPU *c)
         }
         SW(p, (u32)now_us());
         SW(p + 4, buttons);
-        if (!i) { void warp_tick(CPU *, u32); warp_tick(c, buttons); }
+        if (!i) { void warp_tick(CPU *, u32, int); warp_tick(c, buttons, abs(lx - 128) > 60 || abs(ly - 128) > 60); }
         SB(p + 8, g_ctrl_mode ? lx : 128);
         SB(p + 9, g_ctrl_mode ? ly : 128);
         for (int k = 10; k < 16; k++) SB(p + k, 0);

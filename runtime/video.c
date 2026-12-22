@@ -377,7 +377,20 @@ static int xpad_script(XPad *p)
 /* NATIVE_LIVE=FILE, for test runs: new lines in the file are carried out while the game runs, one after the other.
    "a 0.3" or "lup+x 2" holds buttons for so many seconds (0.2 without a number), "wait 5", "shot NAME" (NAME.bmp),
    "r ADDR COUNT" writes words of PSP memory to the log, "w ADDR VALUE.." changes them (hex; 1.5 = a float),
-   "ram NAME" saves the user memory, "warps" lists the level's warp points and "warp N" jumps to one. */
+   "ram NAME" saves the user memory, "warps" lists the level's warp points and "warp N" jumps to one,
+   "god" keeps the player healthy, "who" lists the characters, "weak" leaves the others one point of health,
+   "hunt" jumps next to an enemy, "qte" from then on presses the button that a finishing sequence asks for. */
+static int g_qte;
+static void qte_press(XPad *p, double t)
+{
+    static u32 last = 0xFFFFFFFFu; static double since;
+    u32 want = LW(0x08C83DB8u);         /* the button on the screen; -1 = none */
+    if (want != last) { last = want; since = t; if (want != 0xFFFFFFFFu) rt_log("sequence asks for button %u", want); }
+    if (want == 0xFFFFFFFFu) return;
+    static const WORD other[2] = {0x1000, 0x8000};
+    int step = (int)((t - since) / 0.15);
+    p->buttons = step % 2 == 0 ? 0 : want == 14 ? 0x4000 : want == 9 ? 0x2000 : other[step / 2 % 2];
+}
 static int live_pad(XPad *p)
 {
     static const char *path; static long pos; static double next_look, until; static XPress cur; static char line[512];
@@ -387,7 +400,7 @@ static int live_pad(XPad *p)
     memset(p, 0, sizeof *p);
     while (t >= until) {
         memset(&cur, 0, sizeof cur);
-        if (t < next_look) return 1;
+        if (t < next_look) break;
         FILE *f = fopen(path, "rb");
         int got = 0;
         if (f) {
@@ -395,13 +408,17 @@ static int live_pad(XPad *p)
             if (fgets(line, sizeof line, f) && strchr(line, '\n')) { pos = ftell(f); got = 1; }
             fclose(f);
         }
-        if (!got) { next_look = t + 0.05; return 1; }
+        if (!got) { next_look = t + 0.05; break; }
         char what[64] = "", arg[64] = ""; int used = 0;
         sscanf(line, "%63s%n %63s", what, &used, arg);
         rt_log("live: %.*s", (int)strcspn(line, "\r\n"), line);
         if (!strcmp(what, "wait")) until = t + atof(arg);
         else if (!strcmp(what, "shot")) { char nm[80]; snprintf(nm, sizeof nm, "%s.bmp", arg); video_screenshot(nm); }
         else if (!strcmp(what, "warp")) { void warp_request(int); warp_request(atoi(arg)); }
+        else if (!strcmp(what, "god")) { void test_god(void); test_god(); }
+        else if (!strcmp(what, "qte")) g_qte = 1;
+        else if (!strcmp(what, "hunt")) { void test_weak(int); test_weak(2); }
+        else if (!strcmp(what, "weak") || !strcmp(what, "who")) { void test_weak(int); test_weak(*what == 'w' && what[1] == 'h'); }
         else if (!strcmp(what, "warps")) { void warp_list(void); warp_list(); }
         else if (!strcmp(what, "ram")) { FILE *o = fopen(arg, "wb"); if (o) { fwrite(PTR(0x08800000u), 1, 56u << 20, o); fclose(o); } }
         else if (!strcmp(what, "r") || !strcmp(what, "w")) {
@@ -423,6 +440,7 @@ static int live_pad(XPad *p)
             }
     }
     if (t < until - 0.0) { p->buttons = cur.btn; p->lt = (BYTE)cur.lt; p->rt = (BYTE)cur.rt; p->lx = (SHORT)cur.lx; p->ly = (SHORT)cur.ly; }
+    if (g_qte) qte_press(p, t);
     return 1;
 }
 

@@ -26,6 +26,7 @@
 #include "rt.h"
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 
 #define FU_TABLE   0x08C8A31Cu
 #define FU_ENTRY   20u
@@ -131,12 +132,76 @@ void warp_list(void)
     }
 }
 
-/* called on the game's own thread each time it reads the controller */
-void warp_tick(CPU *c, u32 buttons)
+/* Test runs: the player keeps full health; every other character is down to its last point, so that the next
+   hit wins the fight the normal way. Characters: +4C class table  +280 place  +470 health  +474 1.0 */
+static float lwf(u32 a) { u32 w = LW(a); float f; memcpy(&f, &w, 4); return f; }
+static void swf(u32 a, float f) { u32 w; memcpy(&w, &f, 4); SW(a, w); }
+static int g_god;
+void test_god(void) { g_god = !g_god; }
+static int g_hunt;
+static u32 g_prey;
+void test_weak(int report)      /* 0 = weaken, 1 = list, 2 = go to the strongest one nearby */
 {
+    u32 player = LW(0x08C81CB0u);
+    float best = 0; g_prey = 0;
+    int in_level = is_obj(player);
+    for (u32 a = 0x09000000u; a < HI - 0x800; a += 64) {
+        u32 v = LW(a + 76);
+        if (a == player || v < 0x08C48000u || v >= 0x08C80000u || LW(a + 0x474) != 0x3F800000u) continue;
+        float h = lwf(a + 0x470), shown = lwf(a + 0x6D8);
+        if (!(h >= 1 && h <= 50000 && shown >= 1 && shown <= 50000)) continue;
+        if (report == 2) {
+            float d = 0; for (int k = 0; in_level && k < 12; k += 4) { float q = lwf(a + 0x280 + k) - lwf(player + 0x280 + k); d += q * q; }
+            if (LW(a + 0x280) && d < 6000.0f * 6000.0f && 1e9f * (v != 0x08C4A2C0u) + 1e8f - d > best) { best = 1e9f * (v != 0x08C4A2C0u) + 1e8f - d; g_prey = a; }
+        }
+        else if (report) rt_log("character %08X class %08X health %.0f (shown %.0f) at %.0f %.0f %.0f", a, v, h, shown, lwf(a + 0x280), lwf(a + 0x284), lwf(a + 0x288));
+        else swf(a + 0x470, 1.0f);
+    }
+    if (report == 2 && g_prey) g_hunt = 1;
+}
+
+/* A level started from ALL LEVELS may skip its opening scene (Raxus Prime 2). The level's script takes the
+   scene's pieces out of memory when the scene ends, so they would stay, and no other piece of the level
+   would find room. Here the game's own function takes them out once the player is walking about.
+   Piece manager 08C81F70: +0C slots (80 bytes: +00 number +04 data +08 piece +0C state, 2 = loaded), +10 their count.
+   Piece: +00 name. */
+#define PIECES       0x08C81F70u
+#define PIECE_UNLOAD 0x089C70F0u
+static void unload_opening(CPU *c)
+{
+    for (int pass = 0; pass < 4; pass++) {      /* the last one loaded builds on the one before it */
+        u32 slots = LW(PIECES + 0x0C), n = LW(PIECES + 0x10), found = 0;
+        if (!is_obj(slots) || n > 32) return;
+        for (u32 i = 0; i < n; i++) {
+            u32 piece = LW(slots + 80 * i + 8);
+            if (!is_obj(piece) || !is_obj(LW(piece) & ~3u) || LW(slots + 80 * i + 12) != 2) continue;
+            const char *nm = (const char *)PTR(LW(piece));
+            if (!strncmp(nm, "RA_Chunk_", 9) && strstr(nm, "IntroCS")) found = piece;
+        }
+        if (!found) return;
+        rt_log("unlock_all: takes the skipped opening scene out of memory (%s)", (const char *)PTR(LW(found)));
+        CPU save = *c;
+        c->r[4] = PIECES; c->r[5] = found; c->r[6] = 0; c->r[29] -= 512; c->r[31] = 0;
+        run_guest(c, PIECE_UNLOAD);
+        *c = save;
+    }
+}
+
+/* called on the game's own thread each time it reads the controller */
+void warp_tick(CPU *c, u32 buttons, int stick)
+{
+    static float px, pz, walked;
+    u32 pl = LW(0x08C81CB0u);
+    if (unlock_on() && is_obj(pl)) {
+        float x = lwf(pl + 0x280), z = lwf(pl + 0x288), d = fabsf(x - px) + fabsf(z - pz);
+        px = x; pz = z;
+        if (d > 200) walked = 0;                /* another place or level */
+        else if (stick && d > 1 && (walked += d) > 300) { walked = 0; unload_opening(c); }
+    }
     static u32 was_cross; static int was_open, armed;
     u32 cross = buttons & 0x4000u;
     int open = LBU(PAUSE_OPEN) == 1;
+    if (g_god) { u32 p = LW(0x08C81CB0u); if (is_obj(p) && lwf(p + 0x470) > 0) swf(p + 0x470, 100.0f); }
     if (unlock_on() && LBU(PAUSE_OPEN) <= 1) {
         if (open) {
             u32 screen = find_deep(LW(PAUSE_MENU), "PauseMainMenuScreen", 3), b = screen ? child(screen, "WarpButton", 3) : 0;
@@ -153,11 +218,31 @@ void warp_tick(CPU *c, u32 buttons)
         } else if (armed) { armed = 0; g_warp_wait = 20; }      /* the button closed the menu */
     }
     was_open = open; was_cross = cross;
+    if (g_hunt && !open) {      /* a warp point borrowed for a jump next to the enemy, without its missions */
+        g_hunt = 0;
+        if (!g_nwarps) find_warps();
+        if (!g_nwarps || !is_obj(g_prey)) return;
+        u32 w = g_warps[0], keep[32];
+        for (int k = 0; k < 32; k++) keep[k] = LW(w + 160 + 4 * k);
+        static const float turn[12] = {-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0};
+        for (int k = 0; k < 12; k++) swf(w + 160 + 4 * k, turn[k]);
+        swf(w + 208, lwf(g_prey + 0x280)); swf(w + 212, lwf(g_prey + 0x284) + 10); swf(w + 216, lwf(g_prey + 0x288) + 110);
+        SW(w + 232, 0); SW(w + 236, 0);
+        unload_opening(c);
+        CPU save = *c;
+        c->r[4] = w; c->r[29] -= 512; c->r[31] = 0;
+        run_guest(c, WARP_JUMP);
+        *c = save;
+        for (int k = 0; k < 32; k++) SW(w + 160 + 4 * k, keep[k]);
+        SB(w + 80, 0);
+        return;
+    }
     if (!g_warp_wait || open || --g_warp_wait) return;
     if (!g_nwarps) return;
     u32 w = g_warps[(unsigned)g_warp_next++ % (unsigned)g_nwarps];
     if (LW(w + 76) != WARP_CLASS) return;
     rt_log("warp to point %d of %d: %s", (g_warp_next - 1) % g_nwarps, g_nwarps, (const char *)PTR(w + 240));
+    unload_opening(c);
     CPU save = *c;
     c->r[4] = w; c->r[29] -= 512; c->r[31] = 0;
     run_guest(c, WARP_JUMP);
