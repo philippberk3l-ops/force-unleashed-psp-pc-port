@@ -884,6 +884,8 @@ static void read_vertex(const VFmt *f, u32 addr, Vtx *o, float *raw_pos_out)
         o->r = col[0]; o->g = col[1]; o->b = col[2]; o->a = col[3];
         return;
     }
+    float mpos[3], mnrm[3];     /* as in the model: what texture coordinates are made from, also on animated figures */
+    memcpy(mpos, pos, sizeof mpos); memcpy(mnrm, nrm, sizeof mnrm);
     /* skinning */
     if (f->wfmt) {
         float sp[3] = {0}, sn[3] = {0};
@@ -919,9 +921,13 @@ static void read_vertex(const VFmt *f, u32 addr, Vtx *o, float *raw_pos_out)
     } else if (mapmode == 1) {
         int src = (cmd[0xC0] >> 8) & 3;
         float in[3];
-        if (src == 0) memcpy(in, pos, sizeof in);
+        if (src == 0) memcpy(in, mpos, sizeof in);
         else if (src == 1) { in[0] = uv[0]; in[1] = uv[1]; in[2] = 0; }
-        else { memcpy(in, nrm, sizeof in); }
+        else {
+            memcpy(in, mnrm, sizeof in);
+            float l = src == 2 ? sqrtf(in[0] * in[0] + in[1] * in[1] + in[2] * in[2]) : 0;
+            if (l > 0) { in[0] /= l; in[1] /= l; in[2] /= l; }
+        }
         float tq[3];
         mul43(tgenm, in, tq);
         o->u = tq[0]; o->v = tq[1]; o->q = tq[2];
@@ -1783,6 +1789,7 @@ static void bug_report_done(void)
     ge_dump_targets_to(g_bug_base);
     g_bug_base[0] = 0; g_ge_dump = 0; g_ge_dump_len = 60;
 }
+void ge_dump_now(void) { g_ge_dump = (int)g_frame + 1; g_ge_dump_len = 12; }      /* test runs */
 void ge_run_pending(void) { g_frame++;
     {   /* NATIVE_RAMDUMP_AT=SECONDS: the PSP's user memory (08800000 on) to native_ram.bin, for finding the game's data */
         static double at = -1; static u64 t0;

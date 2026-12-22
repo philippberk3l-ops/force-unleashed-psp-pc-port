@@ -379,17 +379,19 @@ static int xpad_script(XPad *p)
    "r ADDR COUNT" writes words of PSP memory to the log, "w ADDR VALUE.." changes them (hex; 1.5 = a float),
    "ram NAME" saves the user memory, "warps" lists the level's warp points and "warp N" jumps to one,
    "god" keeps the player healthy, "who" lists the characters, "weak" leaves the others one point of health,
-   "hunt" jumps next to an enemy, "qte" from then on presses the button that a finishing sequence asks for. */
+   "draws" logs the draws of the next 12 vblanks,
+   "hunt CLASS" jumps next to the nearest character (of that class), "qte" from then on presses the button that a finishing sequence asks for. */
 static int g_qte;
 static void qte_press(XPad *p, double t)
 {
-    static u32 last = 0xFFFFFFFFu; static double since;
+    static u32 last = 0xFFFFFFFFu; static double since; static int shot;
     u32 want = LW(0x08C83DB8u);         /* the button on the screen; -1 = none */
-    if (want != last) { last = want; since = t; if (want != 0xFFFFFFFFu) rt_log("sequence asks for button %u", want); }
+    if (want != last) { last = want; since = t; if (want != 0xFFFFFFFFu) { rt_log("sequence asks for button %u", want); shot = 1; } }
     if (want == 0xFFFFFFFFu) return;
     static const WORD other[2] = {0x1000, 0x8000};
-    int step = (int)((t - since) / 0.15);
-    p->buttons = step % 2 == 0 ? 0 : want == 14 ? 0x4000 : want == 9 ? 0x2000 : other[step / 2 % 2];
+    if (shot && t - since > 0.3) { shot = 0; char nm[40]; snprintf(nm, sizeof nm, "ask%u.bmp", want); video_screenshot(nm); }
+    int step = t - since < 0.45 ? 0 : (int)((t - since - 0.3) / 0.15);
+    p->buttons = step % 2 == 0 ? 0 : want == 14 ? 0x4000 : want == 9 ? 0x2000 : want == 8 || want == 16 ? other[want == 8] : other[step / 2 % 2];
 }
 static int live_pad(XPad *p)
 {
@@ -417,7 +419,8 @@ static int live_pad(XPad *p)
         else if (!strcmp(what, "warp")) { void warp_request(int); warp_request(atoi(arg)); }
         else if (!strcmp(what, "god")) { void test_god(void); test_god(); }
         else if (!strcmp(what, "qte")) g_qte = 1;
-        else if (!strcmp(what, "hunt")) { void test_weak(int); test_weak(2); }
+        else if (!strcmp(what, "draws")) { void ge_dump_now(void); ge_dump_now(); }
+        else if (!strcmp(what, "hunt")) { void test_weak(int); extern u32 g_hunt_class; g_hunt_class = (u32)strtoul(arg, NULL, 16); test_weak(2); }
         else if (!strcmp(what, "weak") || !strcmp(what, "who")) { void test_weak(int); test_weak(*what == 'w' && what[1] == 'h'); }
         else if (!strcmp(what, "warps")) { void warp_list(void); warp_list(); }
         else if (!strcmp(what, "ram")) { FILE *o = fopen(arg, "wb"); if (o) { fwrite(PTR(0x08800000u), 1, 56u << 20, o); fclose(o); } }

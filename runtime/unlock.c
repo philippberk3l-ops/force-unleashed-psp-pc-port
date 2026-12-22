@@ -139,6 +139,7 @@ static void swf(u32 a, float f) { u32 w; memcpy(&w, &f, 4); SW(a, w); }
 static int g_god;
 void test_god(void) { g_god = !g_god; }
 static int g_hunt;
+u32 g_hunt_class;         /* only characters of this class (0 = the nearest of any) */
 static u32 g_prey;
 void test_weak(int report)      /* 0 = weaken, 1 = list, 2 = go to the strongest one nearby */
 {
@@ -152,7 +153,7 @@ void test_weak(int report)      /* 0 = weaken, 1 = list, 2 = go to the strongest
         if (!(h >= 1 && h <= 50000 && shown >= 1 && shown <= 50000)) continue;
         if (report == 2) {
             float d = 0; for (int k = 0; in_level && k < 12; k += 4) { float q = lwf(a + 0x280 + k) - lwf(player + 0x280 + k); d += q * q; }
-            if (LW(a + 0x280) && d < 6000.0f * 6000.0f && 1e9f * (v != 0x08C4A2C0u) + 1e8f - d > best) { best = 1e9f * (v != 0x08C4A2C0u) + 1e8f - d; g_prey = a; }
+            if (LW(a + 0x280) && LW(a + 0x280) != 0x7F7FFFFFu && (!g_hunt_class || v == g_hunt_class) && d < 1e8f && 1e8f - d > best) { best = 1e8f - d; g_prey = a; }
         }
         else if (report) rt_log("character %08X class %08X health %.0f (shown %.0f) at %.0f %.0f %.0f", a, v, h, shown, lwf(a + 0x280), lwf(a + 0x284), lwf(a + 0x288));
         else swf(a + 0x470, 1.0f);
