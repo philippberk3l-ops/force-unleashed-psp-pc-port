@@ -419,6 +419,7 @@ static int live_pad(XPad *p)
         else if (!strcmp(what, "warp")) { void warp_request(int); warp_request(atoi(arg)); }
         else if (!strcmp(what, "god")) { void test_god(void); test_god(); }
         else if (!strcmp(what, "qte")) g_qte = 1;
+        else if (!strcmp(what, "models")) { void test_models(void); test_models(); }
         else if (!strcmp(what, "draws")) { void ge_dump_now(void); ge_dump_now(); }
         else if (!strcmp(what, "hunt")) { void test_weak(int); extern u32 g_hunt_class; g_hunt_class = (u32)strtoul(arg, NULL, 16); test_weak(2); }
         else if (!strcmp(what, "weak") || !strcmp(what, "who")) { void test_weak(int); test_weak(*what == 'w' && what[1] == 'h'); }

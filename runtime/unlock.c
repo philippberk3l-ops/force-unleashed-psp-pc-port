@@ -22,6 +22,7 @@
    4. Lightsaber hilts, crystals, Force powers and combos: see own_collections() and max_powers().
 
    Editing the save is not enough: the game reads it only for STORY MODE > CONTINUE GAME. */
+#include <stdio.h>
 #include "runtime.h"
 #include "rt.h"
 #include <stdlib.h>
@@ -168,6 +169,14 @@ void test_weak(int report)      /* 0 = weaken, 1 = list, 2 = go to the strongest
    Piece: +00 name. */
 #define PIECES       0x08C81F70u
 #define PIECE_UNLOAD 0x089C70F0u
+static const char *piece_name(u32 piece) { return is_obj(piece) && is_obj(LW(piece) & ~3u) ? (const char *)PTR(LW(piece)) : 0; }
+static void unload_piece(CPU *c, u32 piece)
+{
+    CPU save = *c;
+    c->r[4] = PIECES; c->r[5] = piece; c->r[6] = 0; c->r[29] -= 512; c->r[31] = 0;
+    run_guest(c, PIECE_UNLOAD);
+    *c = save;
+}
 static void unload_opening(CPU *c)
 {
     for (int pass = 0; pass < 4; pass++) {      /* the last one loaded builds on the one before it */
@@ -175,22 +184,72 @@ static void unload_opening(CPU *c)
         if (!is_obj(slots) || n > 32) return;
         for (u32 i = 0; i < n; i++) {
             u32 piece = LW(slots + 80 * i + 8);
-            if (!is_obj(piece) || !is_obj(LW(piece) & ~3u) || LW(slots + 80 * i + 12) != 2) continue;
-            const char *nm = (const char *)PTR(LW(piece));
-            if (!strncmp(nm, "RA_Chunk_", 9) && strstr(nm, "IntroCS")) found = piece;
+            const char *nm = piece_name(piece);
+            if (nm && LW(slots + 80 * i + 12) == 2 && !strncmp(nm, "RA_Chunk_", 9) && strstr(nm, "IntroCS")) found = piece;
         }
         if (!found) return;
-        rt_log("unlock_all: takes the skipped opening scene out of memory (%s)", (const char *)PTR(LW(found)));
-        CPU save = *c;
-        c->r[4] = PIECES; c->r[5] = found; c->r[6] = 0; c->r[29] -= 512; c->r[31] = 0;
-        run_guest(c, PIECE_UNLOAD);
-        *c = save;
+        rt_log("unlock_all: takes the skipped opening scene out of memory (%s)", piece_name(found));
+        unload_piece(c, found);
     }
+}
+
+static int pieces_loading(void)
+{
+    u32 slots = LW(PIECES + 0x0C), n = LW(PIECES + 0x10);
+    if (!is_obj(slots) || n > 32) return 0;
+    for (u32 i = 0; i < n; i++) if (LW(slots + 80 * i + 12) == 1) return 1;
+    return 0;
+}
+
+/* NATIVE_CHECK_MODELS=1 (test runs): says when the game's chain of loaded models breaks.
+   Model: +00 name  +24 users  +3C next. 08C3EEEC holds the first. */
+#define MODELS 0x08C3EEECu
+static void list_pieces(void)
+{
+    u32 slots = LW(PIECES + 0x0C), n = LW(PIECES + 0x10);
+    if (!is_obj(slots) || n > 32) return;
+    for (u32 i = 0; i < n; i++) {
+        u32 s = slots + 80 * i, piece = LW(s + 8);
+        const char *nm = is_obj(piece) && is_obj(LW(piece) & ~3u) ? (const char *)PTR(LW(piece)) : "-";
+        rt_log("  slot %u: state %u data %08X %.40s", i, LW(s + 12), LW(s + 4), nm);
+    }
+}
+void test_models(void)
+{
+    list_pieces(); int n = 0;
+    for (u32 a = LW(MODELS); a >= LO && a < HI && n < 512; a = LW(a + 60)) rt_log("  model %d: %08X users %u %.31s", n++, a, LW(a + 36), (const char *)PTR(a));
+}
+static void check_models(void)
+{
+    static int on = -1, broken; static struct { u32 a, users; char n[32]; } good[512]; static int ngood;
+    if (on < 0) on = getenv("NATIVE_CHECK_MODELS") != 0;
+    if (!on || broken) return;
+    static u32 was[32]; u32 slots = LW(PIECES + 0x0C), cnt = LW(PIECES + 0x10), sum = 0;
+    if (is_obj(slots) && cnt <= 32) for (u32 i = 0; i < cnt; i++) {
+        u32 now = LW(slots + 80 * i + 12) * 0x10000000u + LW(slots + 80 * i + 8);
+        if (now != was[i]) { was[i] = now; sum = 1; }
+    }
+    if (sum) { rt_log("pieces changed"); list_pieces(); }
+    int n = 0; u32 prev = 0;
+    for (u32 a = LW(MODELS); a; prev = a, a = LW(a + 60)) {
+        int ok = a >= LO && a < HI - 80 && !(a & 3) && LBU(a) >= 32 && LBU(a) < 127 && LW(a + 64) == prev;
+        if (ok && n < 512) { good[n].a = a; good[n].users = LW(a + 36); snprintf(good[n].n, 32, "%.31s", (const char *)PTR(a)); n++; continue; }
+        if (ok) break;
+        broken = 1;
+        rt_log("model chain broken after %d: %08X, before it %08X", n, a, prev);
+        if (a >= LO && a < HI) rt_log("  now %08X %08X %08X %08X next %08X prev %08X", LW(a & ~3u), LW((a & ~3u) + 4), LW((a & ~3u) + 8), LW((a & ~3u) + 36), LW((a & ~3u) + 60), LW((a & ~3u) + 64));
+        list_pieces();
+        { FILE *f = fopen("models.bin", "wb"); if (f) { fwrite(PTR(0x08800000u), 1, 0x3800000, f); fclose(f); } }
+        for (int i = 0; i < ngood; i++) rt_log("  last good %d: %08X users %u %s", i, good[i].a, good[i].users, good[i].n);
+        return;
+    }
+    ngood = n;
 }
 
 /* called on the game's own thread each time it reads the controller */
 void warp_tick(CPU *c, u32 buttons, int stick)
 {
+    check_models();
     static float px, pz, walked;
     u32 pl = LW(0x08C81CB0u);
     if (unlock_on() && is_obj(pl)) {
@@ -238,7 +297,14 @@ void warp_tick(CPU *c, u32 buttons, int stick)
         SB(w + 80, 0);
         return;
     }
-    if (!g_warp_wait || open || --g_warp_wait) return;
+    /* Not while pieces still load (waits at most some 20 s): a second jump in that time makes the game throw out a
+       piece the next one builds on, and two pieces end up in the same memory (crash on the Death Star). */
+    static int calm, patience;
+    calm = pieces_loading() ? 0 : calm + 1;
+    if (!g_warp_wait || open) return;
+    if (g_warp_wait > 1) { g_warp_wait--; return; }
+    if (calm < 40 && ++patience < 600) return;
+    g_warp_wait = 0; patience = 0; calm = 0;
     if (!g_nwarps) return;
     u32 w = g_warps[(unsigned)g_warp_next++ % (unsigned)g_nwarps];
     if (LW(w + 76) != WARP_CLASS) return;
