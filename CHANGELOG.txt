@@ -1,6 +1,8 @@
 Force Unleashed PC - changes
 
 0.2.0 (22 December 2026)
+- Drawing is about 25% faster at scale 2: a small shader for each kind of surface instead of one that
+  checks every setting for every pixel, and the glow effect copies only what changed.
 - Levels run at up to 30 pictures a second instead of 20 (Felucia at scale 1: 28-29 instead of 20): reading
   the controller made the game wait for one more screen refresh in every picture.
 - No more crash when Windows is out of memory for a moment (seen once while Cloud City loaded): the game
@@ -8,7 +10,7 @@ Force Unleashed PC - changes
   of being made anew several times per picture.
 - Moving lightsabers no longer turn into a wide white wedge: the game's swing blur assumed 30 pictures a
   second and grew with every slower one. It now follows the real time between pictures, and its widest
-  size is a third of the original (saber_blur=33 in native_settings.txt; 100 = as on the PSP).
+  size is an eighth of the original (saber_blur=12 in native_settings.txt; 100 = as on the PSP).
 - fast_loading=1 (the default): loading screens draw four pictures a second and no longer wait for the
   screen refresh, because the game loads one step per picture.
 - skip_intro=1 (the default): the two logo movies at the start are skipped.

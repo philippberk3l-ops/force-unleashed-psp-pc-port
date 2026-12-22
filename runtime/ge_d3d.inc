@@ -19,6 +19,7 @@ typedef struct GdTarget {
     ID3D11DepthStencilView *dsv;
     ID3D11ShaderResourceView *snap_srv, *color_srv;
     int snap_stale;                     /* drawn to since the sampling copy was taken */
+    D3D11_RECT dirty;                   /* ... and where: the copy only needs this part */
 } GdTarget;
 
 typedef struct { float x, y, z, w; float r, g, b, a; float u, v, fog, pad; } GdVert;
@@ -52,6 +53,13 @@ static u64 gd_now_us(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); 
 
 static const char *g_gd_hlsl =
 "cbuffer C : register(b0) { int4 m0; int4 m1; int4 m2; float4 tenv; float4 fogc; float4 uvxf; int4 m3; float4 ex; };\n"
+/* The settings a draw can have. gd_shader() compiles a small shader per combination in use, with these as
+   constants; without them (the first, general shader) they are read from the constant buffer. */
+"#ifndef S_FUNC\n"
+"#define S_TEX (m0.x)\n#define S_FUNC (m0.y)\n#define S_TALPHA (m0.z)\n#define S_DOUBLE (m0.w)\n"
+"#define S_FOG (m1.x)\n#define S_ATEST (m1.y)\n#define S_AFUNC (m1.z)\n#define S_CLEAR (m1.w)\n"
+"#define S_STENCIL (m2.z)\n#define S_DEPAL (m3.x)\n#define S_BLOCK (fogc.w > 0)\n"
+"#endif\n"
 "Texture2D tx : register(t0); SamplerState sm : register(s0); Texture2D pal : register(t1);\n"
 /* a render target read as palette indices: rebuild the PSP pixel value, then look it up */
 "float4 depal(float4 t, float u) {\n"
@@ -60,7 +68,7 @@ static const char *g_gd_hlsl =
 "  else if (f == 0) { uint3 q = (uint3)round(t.rgb * float3(31, 63, 31)); v = q.r | q.g << 5 | q.b << 11; }\n"
 "  else if (f == 1) { uint4 q = (uint4)round(t * float4(31, 31, 31, 1)); v = q.r | q.g << 5 | q.b << 10 | q.a << 15; }\n"
 "  else { uint4 q = (uint4)round(t * 15); v = q.r | q.g << 4 | q.b << 8 | q.a << 12; }\n"
-"  if (m3.x == 2) v = (v >> (((uint)floor(u * ex.x) & 3) * 8)) & 255;\n"
+"  if (S_DEPAL == 2) v = (v >> (((uint)floor(u * ex.x) & 3) * 8)) & 255;\n"
 "  uint i = (((v >> (uint)m3.y) & (uint)m3.z) | ((uint)(m3.w & 31) << 4)) & 511;\n"
 "  return pal.Load(int3(i, 0, 0)); }\n"
 "struct VI { float4 p : POSITION; float4 c : COLOR; float3 t : TEXCOORD0; };\n"
@@ -75,29 +83,29 @@ static const char *g_gd_hlsl =
 "struct PO { float4 c0 : SV_Target0; float4 c1 : SV_Target1; };\n"
 "PO ps(VO i) {\n"
 "  PO o; float4 c = saturate(i.c);\n"
-"  if (m1.w) { o.c0 = c; o.c1 = c; return o; }\n"
-"  if (m0.x) {\n"
+"  if (S_CLEAR) { o.c0 = c; o.c1 = c; return o; }\n"
+"  if (S_TEX) {\n"
 /* video memory read as data (fogc.w: the picture's scale): every pixel of a PSP pixel's block
    reads the texel the PSP read at its centre. Read in between, a pass that steps 4 bytes per
    pixel to pick one colour channel hits two others in turn: vertical stripes. */
 "    float2 uv = i.t.xy;\n"
-"    if (fogc.w > 0) { float2 d = (floor(i.p.xy / fogc.w) + 0.5) * fogc.w - i.p.xy; uv += ddx(i.t.xy) * d.x + ddy(i.t.xy) * d.y + tenv.w; }\n"
+"    if (S_BLOCK) { float2 d = (floor(i.p.xy / fogc.w) + 0.5) * fogc.w - i.p.xy; uv += ddx(i.t.xy) * d.x + ddy(i.t.xy) * d.y + tenv.w; }\n"
 "    float4 t = tx.Sample(sm, uv * uvxf.xy + uvxf.zw);\n"
-"    if (m3.x) t = depal(t, uv.x);\n"
+"    if (S_DEPAL) t = depal(t, uv.x);\n"
 "    float3 o;\n"
-"    if (m0.y == 0) o = c.rgb * t.rgb;\n"
-"    else if (m0.y == 1) o = m0.z ? lerp(c.rgb, t.rgb, t.a) : t.rgb;\n"
-"    else if (m0.y == 2) o = c.rgb * (1 - t.rgb) + tenv.rgb * t.rgb;\n"
-"    else if (m0.y == 3) o = t.rgb;\n"
+"    if (S_FUNC == 0) o = c.rgb * t.rgb;\n"
+"    else if (S_FUNC == 1) o = S_TALPHA ? lerp(c.rgb, t.rgb, t.a) : t.rgb;\n"
+"    else if (S_FUNC == 2) o = c.rgb * (1 - t.rgb) + tenv.rgb * t.rgb;\n"
+"    else if (S_FUNC == 3) o = t.rgb;\n"
 "    else o = c.rgb + t.rgb;\n"
-"    if (m0.w) o *= 2;\n"
+"    if (S_DOUBLE) o *= 2;\n"
 "    c.rgb = saturate(o);\n"
-"    if (m0.z) { if (m0.y == 0 || m0.y == 2 || m0.y == 4) c.a *= t.a; else if (m0.y == 3) c.a = t.a; }\n"
+"    if (S_TALPHA) { if (S_FUNC == 0 || S_FUNC == 2 || S_FUNC == 4) c.a *= t.a; else if (S_FUNC == 3) c.a = t.a; }\n"
 "  }\n"
-"  if (m1.x) { float f = saturate(i.t.z); c.rgb = c.rgb * f + fogc.rgb * (1 - f); }\n"
-"  if (m1.y) { int a = (int)(c.a * 255 + 0.5) & m2.y; if (!cmp(m1.z, a, m2.x & m2.y)) discard; }\n"
+"  if (S_FOG) { float f = saturate(i.t.z); c.rgb = c.rgb * f + fogc.rgb * (1 - f); }\n"
+"  if (S_ATEST) { int a = (int)(c.a * 255 + 0.5) & m2.y; if (!cmp(S_AFUNC, a, m2.x & m2.y)) discard; }\n"
 "  o.c0 = c; o.c1 = c;\n"
-"  if (m2.z) o.c0.a = m2.w / 255.0;\n"
+"  if (S_STENCIL) o.c0.a = m2.w / 255.0;\n"
 "  return o;\n"
 "}\n"
 /* the final picture onto the window */
@@ -115,6 +123,49 @@ static void *gd_compile(const char *entry, const char *model)
         return NULL;
     }
     return b;
+}
+
+/* The small shader for this draw's settings (the general one if it can't be made). WARP runs shaders on
+   the processor, for every pixel: deciding everything once instead of per pixel is a large part of the time. */
+u64 g_gd_shader_us; int g_gd_shaders;
+static ID3D11PixelShader *gd_shader(const GdConst *k)
+{
+    static struct { u32 key; ID3D11PixelShader *ps; } cache[256];
+    static int n, last;
+    extern int g_perf_turn;
+    static int mode = -1;
+    if (mode < 0) { const char *e = getenv("NATIVE_BIG_SHADER"); mode = e ? atoi(e) : 0; }
+    if (mode == 1 || (mode == 2 && (g_perf_turn & 1))) return g_ps;         /* to compare: 1 = the old way, 2 = in turn */
+    int tex = k->m0[0] != 0, clear = k->m1[3] != 0, v[11] = {0};
+    v[7] = clear;
+    if (!clear) {
+        v[0] = tex;
+        if (tex) { v[1] = k->m0[1] > 4 ? 4 : k->m0[1]; v[2] = k->m0[2] != 0; v[3] = k->m0[3] != 0; v[9] = k->m3[0]; v[10] = k->fogc[3] > 0; }
+        v[4] = k->m1[0] != 0;
+        if (k->m1[1] && k->m1[2] != 1) { v[5] = 1; v[6] = k->m1[2] & 7; }   /* a test that always passes is no test */
+        v[8] = k->m2[2] != 0;
+    }
+    u32 key = (u32)(v[0] | v[1] << 1 | v[2] << 4 | v[3] << 5 | v[4] << 6 | v[5] << 7 | v[6] << 8 | v[7] << 11 | v[8] << 12 | v[9] << 13 | v[10] << 15);
+    if (last < n && cache[last].key == key) return cache[last].ps;
+    for (int i = 0; i < n; i++) if (cache[i].key == key) { last = i; return cache[i].ps; }
+    if (n == 256) return g_ps;
+    u64 t0 = gd_now_us();
+    static const char *names[11] = {"S_TEX", "S_FUNC", "S_TALPHA", "S_DOUBLE", "S_FOG", "S_ATEST", "S_AFUNC", "S_CLEAR", "S_STENCIL", "S_DEPAL", "S_BLOCK"};
+    char num[11][4];
+    D3D_SHADER_MACRO mac[12];
+    for (int i = 0; i < 11; i++) { snprintf(num[i], sizeof num[i], "%d", v[i]); mac[i].Name = names[i]; mac[i].Definition = num[i]; }
+    mac[11].Name = NULL; mac[11].Definition = NULL;
+    ID3DBlob *b = NULL, *err = NULL;
+    ID3D11PixelShader *ps = NULL;
+    if (FAILED(D3DCompile(g_gd_hlsl, strlen(g_gd_hlsl), "ge", mac, NULL, "ps", "ps_4_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &err)))
+        rt_log("GE (Direct3D): small shader %05X did not compile: %s", key, err ? (char *)ID3D10Blob_GetBufferPointer(err) : "?");
+    else ID3D11Device_CreatePixelShader(g_dev, ID3D10Blob_GetBufferPointer(b), ID3D10Blob_GetBufferSize(b), NULL, &ps);
+    if (b) ID3D10Blob_Release(b);
+    if (err) ID3D10Blob_Release(err);
+    cache[n].key = key; cache[n].ps = ps ? ps : g_ps; last = n++;
+    g_gd_shader_us += gd_now_us() - t0; g_gd_shaders = n;
+    rt_log("GE: shader %d for settings %05X made in %.1f ms", n, key, (gd_now_us() - t0) / 1000.0);
+    return cache[last].ps;
 }
 
 static int gd_init(void)
@@ -167,6 +218,48 @@ static int gd_init(void)
 
 /* ------------------------------------------------------------------ targets and textures */
 
+static void gd_all_dirty(GdTarget *g)
+{
+    g->snap_stale = 1;
+    g->dirty.left = g->dirty.top = 0; g->dirty.right = g->W; g->dirty.bottom = g->H;
+}
+
+/* Remember where this batch draws (never more than its scissor rectangle). */
+static void gd_mark_dirty(GdTarget *g, const D3D11_RECT *sc, const GdVert *v, int n)
+{
+    D3D11_RECT r = *sc;
+    if (n <= 192) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        int ok = 1;
+        for (int i = 0; i < n && ok; i++) {
+            if (!(v[i].w > 0)) { ok = 0; break; }
+            float x = (v[i].x / v[i].w + 1) * 0.5f * (float)g->W, y = (1 - v[i].y / v[i].w) * 0.5f * (float)g->H;
+            if (!(x > -1e6f && x < 1e6f && y > -1e6f && y < 1e6f)) { ok = 0; break; }
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+        if (ok && n) {
+            LONG a = (LONG)floorf(x0) - 1, b = (LONG)floorf(y0) - 1, c = (LONG)ceilf(x1) + 1, d = (LONG)ceilf(y1) + 1;
+            if (a > r.left) r.left = a;
+            if (b > r.top) r.top = b;
+            if (c < r.right) r.right = c;
+            if (d < r.bottom) r.bottom = d;
+        }
+    }
+    if (r.left < 0) r.left = 0;
+    if (r.top < 0) r.top = 0;
+    if (r.right > g->W) r.right = g->W;
+    if (r.bottom > g->H) r.bottom = g->H;
+    if (r.left >= r.right || r.top >= r.bottom) return;       /* drew nothing */
+    if (!g->snap_stale) { g->dirty = r; g->snap_stale = 1; return; }
+    if (r.left < g->dirty.left) g->dirty.left = r.left;
+    if (r.top < g->dirty.top) g->dirty.top = r.top;
+    if (r.right > g->dirty.right) g->dirty.right = r.right;
+    if (r.bottom > g->dirty.bottom) g->dirty.bottom = r.bottom;
+}
+
 static GdTarget *gd_target_new(int W, int H)
 {
     int tries = 0;
@@ -194,7 +287,7 @@ again:;
        start at the far plane so its first LESS/LEQUAL geometry can pass, just like a
        cleared PSP depth buffer. Starting at zero silently hides every 3D mesh. */
     ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
-    g->snap_stale = 1;
+    gd_all_dirty(g);
     return g;
 }
 
@@ -212,13 +305,13 @@ static void gd_target_free(GdTarget *g)
 static void gd_target_reset(GdTarget *g)
 {
     ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
-    g->snap_stale = 1;
+    gd_all_dirty(g);
 }
 
 static void gd_target_upload(GdTarget *g, const u32 *px)
 {
     ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g->color, 0, NULL, px, (UINT)g->W * 4, 0);
-    g->snap_stale = 1;
+    gd_all_dirty(g);
 }
 
 static void gd_target_download(GdTarget *g, u32 *px)
@@ -450,7 +543,14 @@ static void gd_submit_(void)
             GdTarget *src = Q->tex_rt->gd;
             if (src != g && !getenv("NATIVE_SNAP_ALL")) srv = src->color_srv;   /* another target: read it directly, no copy */
             else {                                 /* reading the target being drawn: from a copy */
-                if (src->snap_stale) { ID3D11DeviceContext_CopyResource(g_ctx, (ID3D11Resource *)src->snap, (ID3D11Resource *)src->color); src->snap_stale = 0; }
+                if (src->snap_stale) {
+                    extern int g_perf_turn; static int mode = -1; if (mode < 0) { const char *e = getenv("NATIVE_WHOLE_SNAP"); mode = e ? atoi(e) : 0; }
+                    int whole = mode == 1 || (mode == 2 && (g_perf_turn & 1));     /* to compare: 1 = the old way, 2 = in turn */
+                    D3D11_BOX box = {(UINT)src->dirty.left, (UINT)src->dirty.top, 0, (UINT)src->dirty.right, (UINT)src->dirty.bottom, 1};
+                    if (whole) ID3D11DeviceContext_CopyResource(g_ctx, (ID3D11Resource *)src->snap, (ID3D11Resource *)src->color);
+                    else ID3D11DeviceContext_CopySubresourceRegion(g_ctx, (ID3D11Resource *)src->snap, 0, box.left, box.top, 0, (ID3D11Resource *)src->color, 0, &box);
+                    src->snap_stale = 0;
+                }
                 srv = src->snap_srv;
                 g_gd_snaps++;
             }
@@ -541,7 +641,7 @@ static void gd_submit_(void)
     ID3D11DeviceContext_IASetPrimitiveTopology(g_ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_IASetVertexBuffers(g_ctx, 0, 1, &g_vb, &stride, &off);
     ID3D11DeviceContext_VSSetShader(g_ctx, g_vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(g_ctx, g_ps, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(g_ctx, gd_shader(&k), NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(g_ctx, 0, 1, &g_cb);
     ID3D11ShaderResourceView *srvs[2] = {srv, k.m3[0] && Q->gd_pal ? ((GdTex *)Q->gd_pal)->srv : NULL};
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 2, srvs);
@@ -551,7 +651,7 @@ static void gd_submit_(void)
     ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp[si]);
     ID3D11DeviceContext_Draw(g_ctx, (UINT)n, first);
     g_gd_batches++;
-    g->snap_stale = 1;
+    gd_mark_dirty(g, &sc, g_gb, n);
     t->gpu_dirty = 1;
     g_gd_draws++;
 }

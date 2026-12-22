@@ -13,7 +13,7 @@ typedef u32 (*HleFn)(CPU *c);
 u32 g_module_uid;
 char g_set_args[256];
 /* by name: filled in by position, a new field once moved "renderer" to 0 (the slow backup renderer) */
-Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .saber_blur = 33 };
+Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .saber_blur = 12 };
 static int g_language = 1, g_confirm_cross = 1;
 
 /* The options the game is started with: none. The Force Unleashed's BOOT.BIN is the game itself
@@ -43,7 +43,7 @@ void settings_load(void)
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
                   "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
                   "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
-                  "# saber_blur: widest blur of a swinging lightsaber in percent, 100 = as on the PSP\nsaber_blur=33\n"
+                  "# saber_blur: widest blur of a swinging lightsaber in percent, 100 = as on the PSP\nsaber_blur=12\n"
                   "# args: start-up options for the game (none are needed)\nargs=\n"
                   "log_hle=0\n", f);
             fclose(f);
