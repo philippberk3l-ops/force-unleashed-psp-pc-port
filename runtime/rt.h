@@ -98,6 +98,7 @@ typedef struct {
     int renderer;       /* always 1 (Direct3D WARP); the built-in renderer is only the backup when WARP fails */
     int skip_intro;     /* the two logo movies end at once */
     int fast_loading;   /* loading screens: few pictures, no waiting for the screen refresh */
+    int saber_blur;     /* widest swing blur of a lightsaber, percent of the original */
 } Settings;
 extern Settings g_set;
 void settings_load(void);

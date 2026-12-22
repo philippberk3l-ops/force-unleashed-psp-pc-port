@@ -1,6 +1,9 @@
 Force Unleashed PC - changes
 
 0.2.0 (22 December 2026)
+- Moving lightsabers no longer turn into a wide white wedge: the game's swing blur assumed 30 pictures a
+  second and grew with every slower one. It now follows the real time between pictures, and its widest
+  size is a third of the original (saber_blur=33 in native_settings.txt; 100 = as on the PSP).
 - fast_loading=1 (the default): loading screens draw four pictures a second and no longer wait for the
   screen refresh, because the game loads one step per picture.
 - skip_intro=1 (the default): the two logo movies at the start are skipped.

@@ -88,6 +88,7 @@ static const char defaults[] =
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
                   "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
                   "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
+                  "# saber_blur: widest blur of a swinging lightsaber in percent, 100 = as on the PSP\nsaber_blur=33\n"
     "# args: start-up options for the game, such as -lang en\nargs=\n"
     "log_hle=0\n";
 

@@ -13,7 +13,7 @@ typedef u32 (*HleFn)(CPU *c);
 u32 g_module_uid;
 char g_set_args[256];
 /* by name: filled in by position, a new field once moved "renderer" to 0 (the slow backup renderer) */
-Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1 };
+Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .saber_blur = 33 };
 static int g_language = 1, g_confirm_cross = 1;
 
 /* The options the game is started with: none. The Force Unleashed's BOOT.BIN is the game itself
@@ -43,6 +43,7 @@ void settings_load(void)
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
                   "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
                   "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
+                  "# saber_blur: widest blur of a swinging lightsaber in percent, 100 = as on the PSP\nsaber_blur=33\n"
                   "# args: start-up options for the game (none are needed)\nargs=\n"
                   "log_hle=0\n", f);
             fclose(f);
@@ -66,6 +67,7 @@ void settings_load(void)
         else if (!strcmp(line, "confirm_cross")) g_confirm_cross = n;
         else if (!strcmp(line, "args")) snprintf(g_set_args, sizeof g_set_args, "%s", v);
         else if (!strcmp(line, "log_hle")) g_set.log_hle = n;
+        else if (!strcmp(line, "saber_blur")) g_set.saber_blur = n < 0 ? 0 : n > 100 ? 100 : n;
         else if (!strcmp(line, "skip_intro")) g_set.skip_intro = n;
         else if (!strcmp(line, "fast_loading")) g_set.fast_loading = n;
         else if (!strcmp(line, "unlock_all")) g_set.unlock_all = n;
@@ -107,10 +109,32 @@ static int loading_flip(void)
     return skipped;
 }
 
+/* Lightsaber swing blur. The game widens a moving blade by (distance since the last picture) / 50, at most
+   1; the 50 (a float at 08C16310) suits its 30 pictures a second. With fewer, the blade moves further per
+   picture and every movement drew the widest wedge. So the 50 grows with the time a picture takes. */
+#define BLUR_FULL 0x08C16310u
+static void blur_flip(void)
+{
+    static u64 last; static float set = 50.0f;
+    u64 now = now_us();
+    float t = last ? (float)(now - last) * 30e-6f : 1.0f;     /* 1 = a thirtieth of a second */
+    last = now;
+    union { u32 u; float f; } v = { LW(BLUR_FULL) };
+    if (v.f != set && v.f != 50.0f) return;                  /* something else is there */
+    set = v.f = 50.0f * (t < 1 ? 1 : t > 10 ? 10 : t);
+    SW(BLUR_FULL, v.u);
+    /* the widest blur, 75 units (08C16314), is a solid white triangle nearly as wide as the blade is long */
+    static int width_done;
+    if (!width_done && LW(BLUR_FULL + 4) == 0x42960000u) {
+        width_done = 1; v.f = 0.75f * (float)g_set.saber_blur; SW(BLUR_FULL + 4, v.u);
+    }
+}
+
 u32 disp_SetMode(CPU *c) { return 0; }
 u32 disp_SetFrameBuf(CPU *c)
 {
     g_perf_flips++;
+    blur_flip();
     if (loading_flip()) return 0;           /* nothing new in that buffer: keep the last picture up */
     { extern int ge_dumping(void); if (ge_dumping()) rt_log("flip -> %08X stride %d format %d sync %d", A(0), A(1), A(2), A(3)); }
     if (A(0)) { g_fb_addr = A(0); g_fb_stride = A(1); g_fb_fmt = A(2); }
