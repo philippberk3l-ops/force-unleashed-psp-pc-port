@@ -27,6 +27,7 @@ RECOMP = os.path.join(GAME, "ForceUnleashedPC_recomp")
 BUILD = os.path.join(GAME, "ForceUnleashedPC_build")
 EXE = os.path.join(GAME, "ForceUnleashedNative.exe")
 LEARNED = os.path.join(GAME, "native_learned.txt")
+KNOWN = {0x089FF2F8, 0x08A81340}     # code found by playing that the translator does not see by itself
 STAMP = os.path.join(BUILD, "stamp.txt")
 LEARN_CODE = 76                       # the game closed because it found code that wasn't translated yet
 BELOW_NORMAL = 0x4000 if os.name == "nt" else 0   # compiling doesn't slow the PC down
@@ -108,7 +109,7 @@ def translate(iso):
     import psp2c
     elf_iso = psp2c.Iso(iso)
     elf = psp2c.Elf(elf_iso.read(psp2c.GAME_ELF), psp2c.GAME_ELF)
-    learned = psp2c.read_learned(LEARNED)
+    learned = psp2c.read_learned(LEARNED) | KNOWN
     if learned:
         print(f"    using {len(learned)} code addresses learned while playing")
     psp2c.write_output(elf, iso, RECOMP, "g", learned=learned, log=lambda m: None)

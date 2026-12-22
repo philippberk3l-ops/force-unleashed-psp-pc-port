@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-INSIDE = ["psp2c.py", "build.py", "VERSION.txt", "README.txt", "CHANGELOG.txt"]   # plus runtime/*
+INSIDE = ["psp2c.py", "build.py", "VERSION.txt", "README.txt", "CHANGELOG.txt", "tools/upscale_textures.py"]   # plus runtime/*
 BESIDE = ["README.txt", "CHANGELOG.txt", "VERSION.txt"]
 
 
@@ -35,6 +35,7 @@ def main(out):
     with tempfile.TemporaryDirectory() as tmp:
         bundle = os.path.join(tmp, "bundle")
         os.makedirs(bundle)
+        os.makedirs(os.path.join(bundle, "tools"))
         for rel in INSIDE:
             shutil.copyfile(os.path.join(HERE, rel), os.path.join(bundle, rel))
         # the whole runtime folder: .c .h .inc, and at3/ (the movie sound decoder with its licence)

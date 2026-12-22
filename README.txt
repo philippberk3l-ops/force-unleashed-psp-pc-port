@@ -26,8 +26,8 @@ something looks wrong, press F12 right there; a screenshot and the frame's draw 
 the game folder's bug_reports folder. The start menu's Controls page lists them all.
 
 TEXTURE PACK: in PowerShell, run $env:NATIVE_DUMP_TEX = "all" then
-python ForceUnleashedPC_update\launcher.py to dump textures used by the game into textures_dump.
-Run python ForceUnleashedPC_update\tools\upscale_textures.py --scale 2 to make a local 2x pack in textures.
+.\ForceUnleashedPC.exe to dump the textures the game uses into textures_dump. Then (needs Python and Pillow)
+python ForceUnleashedPC_update\tools\upscale_textures.py --scale 2 makes a local 2x pack in textures.
 The images are made from your own ISO and are not included. Upscaling smooths the original art; it does not
 add details that were not in the PSP textures.
 
