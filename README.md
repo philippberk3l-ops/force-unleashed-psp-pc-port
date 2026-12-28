@@ -20,6 +20,9 @@ Play the PSP version of **Star Wars: The Force Unleashed** as a native Windows p
 
 > [!IMPORTANT]
 > **You need your own copy of the game.** No game files are included, and none will ever be provided.
+>
+> - **No game data is included.**
+> - **Nothing is extracted.** The game's files and archives are read in place, straight from your ISO, which is never changed.
 
 ## Play in three steps
 
