@@ -161,13 +161,17 @@ Processors without AVX2 get a build for any 64-bit processor automatically. `bui
 ## Credits
 
 - **[xbenjames](https://github.com/xbenjames/SWBF3-PC)**: the launcher's look, the release layout and the version numbers follow their Star Wars Battlefront III PC port. No code from it is used.
-- **The PPSSPP emulator project**: the documentation of the PSP hardware and its system calls.
+- **The PPSSPP emulator project**: the documentation of the PSP hardware and its system calls, and the ATRAC3plus sound decoder in `runtime/at3`, which comes from FFmpeg (LGPL 2.1, licence included).
 - **Zig** (the C compiler that builds the game on your PC; the release exe carries it, MIT licence) and **PyInstaller** (which packs the launcher into an exe).
 
 ## Legal
 
 This is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by Lucasfilm, LucasArts, Disney, Sony or any other rights holder. Star Wars and all related names and marks belong to their owners. PSP is a trademark of Sony Interactive Entertainment.
 
-This repository holds only original source code: the translator, the runtime, the launcher and the start menu. It contains no game code, no game data and no assets from the game, and it gives no way to get them. To use it, you must own the game and dump it from your own UMD yourself. Do not ask for game files, and do not share them in this repository's issues or pull requests.
+This repository holds only source code written for this project, and open-source parts with their licences: the translator, the runtime, the launcher and the start menu. It contains no game code, no game data and no assets from the game, and it gives no way to get them. To use it, you must own the game and dump it from your own UMD yourself. Do not ask for game files, and do not share them in this repository's issues or pull requests.
+
+It's free, made by a fan for fun, and not meant to replace the original game or to harm anyone.
+
+**For rights holders:** if Sony, Lucasfilm, Disney or any other rights holder has a problem with this project, please [open an issue](https://github.com/philippberk3l-ops/force-unleashed-psp-pc-port/issues). I'll take it down.
 
 The port is provided as it is, with no warranty of any kind.

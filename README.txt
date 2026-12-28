@@ -45,8 +45,11 @@ native_log.txt (what happened in the last run). The ISO itself is never changed.
 
 LEGAL: not affiliated with, endorsed by or sponsored by Lucasfilm, LucasArts, Disney, Sony or any other rights holder.
 Star Wars and all related names and marks belong to their owners. PSP is a trademark of Sony Interactive Entertainment.
-This release holds only original code (the launcher, the translator, the runtime and the start menu). It contains no
+This release holds only code written for this project (the launcher, the translator, the runtime and the start menu) and
+open-source parts with their licences. It contains no
 game code, game data or assets. Provided as it is, with no warranty.
+RIGHTS HOLDERS: if Sony, Lucasfilm, Disney or any other rights holder has a problem with this project, please open an issue
+at github.com/philippberk3l-ops/force-unleashed-psp-pc-port/issues. I'll take it down.
 
 OLDER PROCESSORS: processors without AVX2 (Intel Core before the 4th generation, 2013; AMD before 2015) get a
 build for any 64-bit processor by themselves; it is a little slower. To choose by hand:
