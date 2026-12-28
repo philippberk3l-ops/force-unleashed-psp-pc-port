@@ -1,5 +1,14 @@
 Force Unleashed PC - changes
 
+Not released yet
+- The graphics card can draw the game: Intel, NVIDIA or AMD, chosen on the start menu's new Graphics page. The
+  processor still draws until you choose one, and takes over again if the game or the PC stops while a card draws.
+- With a card: 6 and 8 times the PSP's picture size, and sharper textures at a slant (anisotropic filtering).
+- Smoothed edges, and pictures bigger than the window are averaged down instead of flickering.
+- F3 shows the frames per second.
+- Thanks to Wastelander121, whose work on The Force Unleashed II port the smoothed edges, the filtering and the
+  frame rate display follow.
+
 0.2.2 (22 December 2026)
 - Nothing to install any more: ForceUnleashedPC.exe brings everything it needs. It is about 85 MB now.
 

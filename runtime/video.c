@@ -42,6 +42,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CLOSE: rt_log("window: close requested"); g_closed = 1; return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (w == VK_RETURN && (GetKeyState(VK_MENU) & 0x8000)) { toggle_fullscreen(); return 0; }
+        if (w == VK_F3) { if (!(l & 0x40000000)) g_set.fps = !g_set.fps; return 0; }
         if (w == VK_F11) { toggle_fullscreen(); return 0; }
         g_keys[w & 255] = 1;
         if (m == WM_SYSKEYDOWN && w != VK_F4) return 0;
@@ -607,8 +608,10 @@ void audio_init(void)
     else rt_log("audio: could not start the Windows output thread");
 }
 
+void card_ended_well(void);
 void rt_shutdown(void)
 {
+    card_ended_well();                       /* (ge_card.inc: this was no crash) */
     /* The buffer headers are static, so Windows may go on reading them while the process ends:
        nothing to wait for here (waiting could hang on a lock the stopped game thread holds). */
     g_audio_quit = 1;

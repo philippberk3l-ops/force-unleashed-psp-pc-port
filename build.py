@@ -66,7 +66,7 @@ RUNTIME_FLAGS = CFLAGS[:-1] + [f'-DPORT_VERSION="{VERSION}"', "-Wall", "-Wno-unu
 AT3 = os.path.join(RUNTIME, "at3")
 CXXFLAGS = ["-target", "x86_64-windows-gnu", MARCH, "-O2", "-fno-exceptions", "-fno-rtti",
             "-I", AT3, "-I", os.path.join(AT3, "shim"), "-w"]
-LIBS = ["-lwinmm", "-lgdi32", "-luser32", "-ld3d11", "-ld3dcompiler_47", "-ldxguid", "-lmfplat", "-lmfuuid", "-lole32"]
+LIBS = ["-lwinmm", "-lgdi32", "-luser32", "-ld3d11", "-ldxgi", "-ld3dcompiler_47", "-ldxguid", "-lmfplat", "-lmfuuid", "-lole32"]
 
 
 def find_iso():

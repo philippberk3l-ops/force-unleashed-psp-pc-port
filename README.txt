@@ -16,7 +16,8 @@ KEEPS LEARNING: when the game reaches code that wasn't translated yet, it notes 
 builds it in and starts the game again by itself. So it is normal that the window closes and comes back now and then.
 
 PROCESSOR: best with AVX2 and FMA (Intel Core from the 4th generation, 2013, on; AMD from 2015 on, and every Ryzen).
-The processor draws the picture (no graphics card is used), so a bigger picture size costs speed.
+The processor draws the picture, so a bigger picture size costs speed. A graphics card is much faster:
+choose it on the start menu's Graphics page.
 
 CONTROLS: keyboard (WASD move, arrows d-pad, K/Space Cross, L Circle, J Square, I Triangle, Q/E L/R, Enter Start,
 Backspace Select), an Xbox controller, or a PlayStation controller by USB or Bluetooth, without Steam: DualSense

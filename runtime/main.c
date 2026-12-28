@@ -532,6 +532,7 @@ static DWORD WINAPI quit_later(void *arg)
     profile_report();
     kernel_dump_threads();
     if (!g_set.renderer) { void ge_dump_targets(void); ge_dump_targets(); }   /* Direct3D: only the game thread may read its targets */
+    { void card_ended_well(void); card_ended_well(); }
     TerminateProcess(GetCurrentProcess(), 0);   /* no orderly exit: game threads are still running */
     return 0;
 }

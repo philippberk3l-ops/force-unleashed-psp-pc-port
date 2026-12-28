@@ -37,7 +37,8 @@
     "note": "Next to the program. Updating only replaces ForceUnleashedPC.exe, so saves stay."
   },
   "settings": [
-    "native_settings.txt"
+    "native_settings.txt",
+    "native_gpu.txt"
   ],
   "updates": {
     "selfUpdating": false,

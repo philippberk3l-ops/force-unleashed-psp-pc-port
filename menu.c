@@ -23,27 +23,33 @@ static HWND wnd;
 static int dpi = 96;
 static HANDLE game;                       /* the started launcher, while it runs */
 static int hover = -1;
-static int page;                          /* 0 play, 1 settings, 2 updates, 3 controls */
+static int page;                          /* 0 play, 1 graphics, 2 settings, 3 updates, 4 controls */
 
+static int card_sel, card_failed, edge_sel, aniso_sel = 16, fps_sel;   /* card: 0 the processor, 1 Intel, 2 NVIDIA or AMD */
 static int scale_sel = 2, wide_sel, smooth_sel = 1, full_sel, unlock_sel, lang_sel = 1;
 static wchar_t last_when[64], last_why[200], cpu_name[128], built_when[64], iso_name[260];
 static int has_avx2, built, update_waiting;
 
-enum { B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_PLAY, B_LOG, B_FOLDER, B_CLEAN,
-       B_SC1, B_SC2, B_SC3, B_SC4, B_WS0, B_WS1, B_SM1, B_SM0, B_WIN, B_FULL,
-       B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_CK_UNLOCK, B_MIN, B_CLOSE, B_N };
+enum { B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_NAV4, B_PLAY, B_LOG, B_FOLDER, B_CLEAN,
+       B_SC1, B_SC2, B_SC3, B_SC4, B_SC6, B_SC8, B_WS0, B_WS1, B_SM1, B_SM0, B_WIN, B_FULL,
+       B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_CK_UNLOCK, B_MIN, B_CLOSE,
+       B_CARD0, B_CARD1, B_CARD2, B_EDGE1, B_EDGE0, B_AN1, B_AN4, B_AN16, B_FPS1, B_FPS0, B_N };
 /* left, top, width, height at 96 dpi; and the page each one is on (-1: all) */
 static const struct { int x, y, w, h, page; } box[B_N] = {
-    {22, 140, 196, 44, -1}, {22, 196, 196, 44, -1}, {22, 252, 196, 44, -1}, {22, 308, 196, 44, -1},
+    {22, 140, 196, 40, -1}, {22, 186, 196, 40, -1}, {22, 232, 196, 40, -1}, {22, 278, 196, 40, -1}, {22, 324, 196, 40, -1},
     {MX, 156, 360, 62, 0}, {MX, 284, 150, 34, 0}, {MX + 160, 284, 150, 34, 0},
-    {MX, 300, 300, 44, 2},
-    {MX, 178, 150, 38, 1}, {MX + 160, 178, 150, 38, 1}, {MX + 320, 178, 150, 38, 1}, {MX + 480, 178, 160, 38, 1},
-    {MX, 262, 230, 38, 1}, {MX + 240, 262, 230, 38, 1},
-    {MX, 346, 230, 38, 1}, {MX + 240, 346, 230, 38, 1},
-    {MX, 430, 230, 38, 1}, {MX + 240, 430, 230, 38, 1},
-    {MX, 514, 120, 38, 1}, {MX + 130, 514, 120, 38, 1}, {MX + 260, 514, 120, 38, 1}, {MX + 390, 514, 120, 38, 1}, {MX + 520, 514, 120, 38, 1},
+    {MX, 300, 300, 44, 3},
+    {MX, 262, 110, 38, 1}, {MX + 118, 262, 110, 38, 1}, {MX + 236, 262, 110, 38, 1}, {MX + 354, 262, 110, 38, 1}, {MX + 472, 262, 110, 38, 1}, {MX + 590, 262, 110, 38, 1},
+    {MX, 178, 230, 38, 2}, {MX + 240, 178, 230, 38, 2},
+    {MX, 262, 230, 38, 2}, {MX + 240, 262, 230, 38, 2},
+    {MX, 346, 230, 38, 2}, {MX + 240, 346, 230, 38, 2},
+    {MX, 430, 120, 38, 2}, {MX + 130, 430, 120, 38, 2}, {MX + 260, 430, 120, 38, 2}, {MX + 390, 430, 120, 38, 2}, {MX + 520, 430, 120, 38, 2},
     {MX, 236, 120, 22, 0}, {MX + 130, 236, 110, 22, 0}, {MX + 250, 236, 150, 22, 0}, {MX + 410, 236, 170, 22, 0},
     {W0 - 92, 6, 40, 32, -1}, {W0 - 48, 6, 40, 32, -1},
+    {MX, 178, 200, 38, 1}, {MX + 210, 178, 200, 38, 1}, {MX + 420, 178, 200, 38, 1},                              /* drawn by */
+    {MX, 346, 200, 38, 1}, {MX + 210, 346, 200, 38, 1},                                                             /* edges */
+    {MX, 430, 130, 38, 1}, {MX + 140, 430, 130, 38, 1}, {MX + 280, 430, 130, 38, 1},                               /* textures at a slant */
+    {MX, 514, 130, 38, 1}, {MX + 140, 514, 130, 38, 1},
 };
 
 static int S(int v) { return MulDiv(v, dpi, 96); }
@@ -120,12 +126,33 @@ static void set_setting(const char *key, int val)
     write_text(L"native_settings.txt", out);
 }
 
+/* native_gpu.txt: what draws. The game writes "drawing" while a card draws and puts the word back when it ends well. */
+static void load_card(void)
+{
+    char b[200];
+    card_failed = 0;
+    if (!read_text(L"native_gpu.txt", b, sizeof b)) { card_sel = 0; return; }
+    if (!strncmp(b, "drawing", 7)) return;                   /* it is playing now: the choice stays as it was */
+    card_failed = strstr(b, "stopped while the card") != NULL;
+    card_sel = !strncmp(b, "intel", 5) ? 1 : !strncmp(b, "on", 2) ? 2 : 0;
+}
+
+static void set_card(int c)
+{
+    card_sel = c; card_failed = 0;
+    write_text(L"native_gpu.txt", c == 2 ? "on\n" : c == 1 ? "intel\n" : "off\n");
+}
+
 static void load_settings(void)
 {
     static char b[16000];
+    load_card();
     if (!read_text(L"native_settings.txt", b, sizeof b)) strcpy(b, defaults);
     scale_sel = get_setting(b, "scale", 2);
-    if (scale_sel < 1 || scale_sel > 4) scale_sel = 2;
+    if (scale_sel < 1 || scale_sel > 8) scale_sel = 2;
+    edge_sel = get_setting(b, "edges", 0) != 0;
+    aniso_sel = get_setting(b, "aniso", 16);
+    fps_sel = get_setting(b, "fps", 0) != 0;
     wide_sel = get_setting(b, "widescreen", 0) != 0;
     smooth_sel = get_setting(b, "smooth", 1) != 0;
     full_sel = get_setting(b, "fullscreen", 0) != 0;
@@ -410,8 +437,18 @@ static void click(int b)
             MessageBoxW(wnd, L"There is no log yet. Play once first.", TITLE, MB_ICONINFORMATION);
         break;
     case B_FOLDER: ShellExecuteW(wnd, L"open", dir, NULL, NULL, SW_SHOWNORMAL); break;
-    case B_NAV0: case B_NAV1: case B_NAV2: case B_NAV3: page = b - B_NAV0; reload(); break;
+    case B_NAV0: case B_NAV1: case B_NAV2: case B_NAV3: case B_NAV4: page = b - B_NAV0; reload(); break;
     case B_SC1: case B_SC2: case B_SC3: case B_SC4: scale_sel = b - B_SC1 + 1; set_setting("scale", scale_sel); break;
+    case B_SC6: case B_SC8: scale_sel = b == B_SC6 ? 6 : 8; set_setting("scale", scale_sel); break;
+    case B_CARD0: case B_CARD1: case B_CARD2:
+        if (game_running()) { MessageBoxW(wnd, L"Close the game first, then choose what draws it.", TITLE, MB_ICONINFORMATION); break; }
+        if (b == B_CARD2 && card_sel != 2 && MessageBoxW(wnd, L"The NVIDIA or AMD card will draw the game. That is much faster, but needs a stable graphics driver.\n\n"
+            L"If the game or the PC ever stops while the card draws, the processor draws again at the next start.\n\nUse the card?", TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) break;
+        set_card(b - B_CARD0);
+        break;
+    case B_EDGE1: case B_EDGE0: edge_sel = b == B_EDGE1; set_setting("edges", edge_sel); break;
+    case B_AN1: case B_AN4: case B_AN16: aniso_sel = b == B_AN1 ? 1 : b == B_AN4 ? 4 : 16; set_setting("aniso", aniso_sel); break;
+    case B_FPS1: case B_FPS0: fps_sel = b == B_FPS1; set_setting("fps", fps_sel); break;
     case B_WS0: case B_WS1: wide_sel = b == B_WS1; set_setting("widescreen", wide_sel); break;
     case B_SM1: case B_SM0: smooth_sel = b == B_SM1; set_setting("smooth", smooth_sel); break;
     case B_WIN: case B_FULL: full_sel = b == B_FULL; set_setting("fullscreen", full_sel); break;
@@ -543,26 +580,44 @@ static void page_play(HDC dc)
 
 static void label(HDC dc, int y, const wchar_t *s) { text(dc, MX, y, 600, 22, s, 13, 600, TEAL, DT_LEFT | DT_SINGLELINE, UI); }
 
+static void page_graphics(HDC dc)
+{
+    static const wchar_t *size[6] = {L"PSP", L"2\x00D7  544p", L"3\x00D7  816p", L"4\x00D7  1088p", L"6\x00D7  1632p", L"8\x00D7  2176p"};
+    label(dc, 154, L"DRAWN BY   \x2013   a graphics card is much faster");
+    choice(dc, B_CARD0, L"Processor", card_sel == 0);
+    choice(dc, B_CARD1, L"Intel graphics", card_sel == 1);
+    choice(dc, B_CARD2, L"NVIDIA / AMD", card_sel == 2);
+    label(dc, 238, L"PICTURE SIZE   \x2013   bigger is sharper, but slower   (6\x00D7 and 8\x00D7: only with a graphics card)");
+    for (int i = 0; i < 6; i++) choice(dc, B_SC1 + i, size[i], scale_sel == (i < 4 ? i + 1 : i == 4 ? 6 : 8));
+    label(dc, 322, L"EDGES");
+    choice(dc, B_EDGE1, L"Smoothed", edge_sel);
+    choice(dc, B_EDGE0, L"As drawn", !edge_sel);
+    label(dc, 406, L"TEXTURES AT A SLANT   \x2013   sharper floors and walls, only with a graphics card");
+    choice(dc, B_AN1, L"Off", aniso_sel < 4);
+    choice(dc, B_AN4, L"4\x00D7", aniso_sel >= 4 && aniso_sel < 16);
+    choice(dc, B_AN16, L"16\x00D7", aniso_sel >= 16);
+    label(dc, 490, L"FRAMES PER SECOND IN THE CORNER   \x2013   F3 in the game");
+    choice(dc, B_FPS1, L"Show", fps_sel);
+    choice(dc, B_FPS0, L"Hide", !fps_sel);
+    if (card_failed) ONE(MX, 574, L"The game or the PC stopped while the graphics card was drawing. The processor draws until you choose the card again.", 13, 400, RGB(255, 200, 110));
+    else ONE(MX, 574, L"Used at the next start.", 13, 400, DIM);
+}
+
 static void page_settings(HDC dc)
 {
     static const wchar_t *lang[5] = {L"English", L"Fran\x00E7" L"ais", L"Espa\x00F1ol", L"Deutsch", L"Italiano"};
-    label(dc, 154, L"PICTURE SIZE   \x2013   bigger is sharper, but slower");
-    choice(dc, B_SC1, L"PSP  480\x00D7" L"272", scale_sel == 1);
-    choice(dc, B_SC2, L"2\x00D7  960\x00D7" L"544", scale_sel == 2);
-    choice(dc, B_SC3, L"3\x00D7  1440\x00D7" L"816", scale_sel == 3);
-    choice(dc, B_SC4, L"4\x00D7  1920\x00D7" L"1088", scale_sel == 4);
-    label(dc, 238, L"PICTURE SHAPE");
+    label(dc, 154, L"PICTURE SHAPE");
     choice(dc, B_WS0, L"As the PSP", !wide_sel);
     choice(dc, B_WS1, L"Fill 16:9", wide_sel);
-    label(dc, 322, L"TEXTURES");
+    label(dc, 238, L"TEXTURES");
     choice(dc, B_SM1, L"Smooth", smooth_sel);
     choice(dc, B_SM0, L"Sharp, as the PSP", !smooth_sel);
-    label(dc, 406, L"SCREEN");
+    label(dc, 322, L"SCREEN");
     choice(dc, B_WIN, L"Window", !full_sel);
     choice(dc, B_FULL, L"Full screen", full_sel);
-    label(dc, 490, L"LANGUAGE");
+    label(dc, 406, L"LANGUAGE");
     for (int i = 0; i < 5; i++) choice(dc, B_L1 + i, lang[i], lang_sel == i + 1);
-    ONE(MX, 574, L"Used at the next start. More settings (sound volume, vsync) are in native_settings.txt.", 13, 400, DIM);
+    ONE(MX, 490, L"Used at the next start. More settings (sound volume, vsync) are in native_settings.txt.", 13, 400, DIM);
 }
 
 static void page_updates(HDC dc)
@@ -628,8 +683,8 @@ static int hint(HDC dc, void *g, int x, int y, const wchar_t *btn, COLORREF c, c
 
 static void paint(HDC dc)
 {
-    static const wchar_t *nav[4] = {L"Play", L"Settings", L"Updates", L"Controls"};
-    static const wchar_t *sub[4] = {NULL, L"Settings", L"Updates", L"Controls"};
+    static const wchar_t *nav[5] = {L"Play", L"Graphics", L"Settings", L"Updates", L"Controls"};
+    static const wchar_t *sub[5] = {NULL, L"Graphics", L"Settings", L"Updates", L"Controls"};
     wchar_t s[1400];
     void *g = NULL;
     fill(dc, 0, 0, W0, H0, BG);
@@ -662,7 +717,7 @@ static void paint(HDC dc)
     } else fill(dc, 0, 0, SIDE, H0, SIDEBG);
     if (!pic_is_disc) text(dc, 0, 24, SIDE, 40, L"FORCE UNLEASHED", 22, 600, WHITE, DT_CENTER | DT_SINGLELINE, WIDE);
     text(dc, 0, 86, SIDE, 24, L"FORCE UNLEASHED PC", 15, 600, TEAL, DT_CENTER | DT_SINGLELINE, UI);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int on = page == i;
         panel(dc, box[i].x, box[i].y, box[i].w, box[i].h, 6, on ? SEL : hover == i ? BTN_HI : BTN, on ? SEL_EDGE : BTN_EDGE);
         text(dc, box[i].x, box[i].y, box[i].w, box[i].h, nav[i], 17, on ? 400 : 300, on ? WHITE : MID, DT_CENTER | DT_VCENTER | DT_SINGLELINE, WIDE);
@@ -677,8 +732,9 @@ static void paint(HDC dc)
     s[1399] = 0;
     ONE(MX, 106, s, 16, 400, page ? TEAL : MID);
     if (page == 0) page_play(dc);
-    else if (page == 1) page_settings(dc);
-    else if (page == 2) page_updates(dc);
+    else if (page == 1) page_graphics(dc);
+    else if (page == 2) page_settings(dc);
+    else if (page == 3) page_updates(dc);
     else page_controls(dc);
 
     /* the bottom bar: controller hints, status, version */
@@ -728,8 +784,8 @@ static void pad_poll(void)
     if (was == 0xFFFF) return;
     if (pressed & (0x1000 | 0x0010)) { if (page == 0) start(L"--play"); else { page = 0; reload(); } }   /* A, START */
     if (pressed & 0x2000) { page = 0; reload(); }                                                       /* B */
-    if (pressed & 0x0100) { page = (page + 3) % 4; reload(); }                                          /* LB */
-    if (pressed & 0x0200) { page = (page + 1) % 4; reload(); }                                          /* RB */
+    if (pressed & 0x0100) { page = (page + 4) % 5; reload(); }                                          /* LB */
+    if (pressed & 0x0200) { page = (page + 1) % 5; reload(); }                                          /* RB */
 }
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -775,7 +831,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_KEYDOWN:
         if (wp == VK_RETURN && page == 0) click(B_PLAY);
-        if (wp >= '1' && wp <= '4') click(B_NAV0 + (int)(wp - '1'));
+        if (wp >= '1' && wp <= '5') click(B_NAV0 + (int)(wp - '1'));
         if (wp == VK_ESCAPE) DestroyWindow(h);
         return 0;
     case WM_TIMER: {
@@ -816,7 +872,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR args, int show)
     load_build();
     load_version();
     load_pictures();
-    if (args && args[0] >= L'1' && args[0] <= L'4') page = args[0] - L'1';   /* open on a page */
+    if (args && args[0] >= L'1' && args[0] <= L'5') page = args[0] - L'1';   /* open on a page */
 
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = proc;

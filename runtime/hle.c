@@ -13,7 +13,7 @@ typedef u32 (*HleFn)(CPU *c);
 u32 g_module_uid;
 char g_set_args[256];
 /* by name: filled in by position, a new field once moved "renderer" to 0 (the slow backup renderer) */
-Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .saber_blur = 12 };
+Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .saber_blur = 12, .aniso = 16 };
 static int g_language = 1, g_confirm_cross = 1;
 
 /* The options the game is started with: none. The Force Unleashed's BOOT.BIN is the game itself
@@ -33,7 +33,9 @@ void settings_load(void)
         f = fopen(p, "w");
         if (f) {
             fputs("# Force Unleashed PC settings. Change a value, save, start the game again.\n"
-                  "# scale: inner picture size, 1 = PSP (480x272), 2 = 960x544, 3 = 1440x816, 4 = 1920x1088\n"
+                  "# scale: inner picture size, 1 = PSP (480x272), 2 = 960x544, 3 = 1440x816, 4 = 1920x1088, up to 8 on a graphics card\n"
+                  "# edges: 1 = smoothed edges\n"
+                  "# aniso: sharper textures at a slant, 1 to 16 (only on a graphics card)\n"
                   "scale=2\n"
                   "# widescreen: 1 = fill a 16:9 screen\nwidescreen=0\n"
                   "# smooth: 1 = smooth (filtered) textures\nsmooth=1\n"
@@ -57,7 +59,10 @@ void settings_load(void)
         char *v = eq + 1;
         v[strcspn(v, "\r\n")] = 0;
         int n = atoi(v);
-        if (!strcmp(line, "scale")) g_set.scale = n < 1 ? 1 : n > 4 ? 4 : n;
+        if (!strcmp(line, "scale")) g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n;
+        else if (!strcmp(line, "aniso")) g_set.aniso = n < 1 ? 1 : n > 16 ? 16 : n;
+        else if (!strcmp(line, "fps")) g_set.fps = n != 0;
+        else if (!strcmp(line, "edges")) g_set.edges = n != 0;
         else if (!strcmp(line, "widescreen")) g_set.widescreen = n;
         else if (!strcmp(line, "smooth")) g_set.smooth = n;
         else if (!strcmp(line, "fullscreen")) g_set.fullscreen = n;
@@ -74,7 +79,7 @@ void settings_load(void)
     }
     fclose(f);
     if (getenv("NATIVE_FAST_LOADING")) g_set.fast_loading = atoi(getenv("NATIVE_FAST_LOADING"));   /* test runs */
-    if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 4 ? 4 : n; }   /* test runs */
+    if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n; }   /* test runs */
 }
 
 /* ------------------------------------------------------------------ display */

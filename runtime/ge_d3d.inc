@@ -1,4 +1,4 @@
-/* ge_d3d.inc: the GE drawn with Direct3D 11 WARP, on the processor (never the graphics card).
+/* ge_d3d.inc: the GE drawn with Direct3D 11, on the processor (WARP) or on the graphics card you choose.
 
    Included into ge.c (it uses the Raster state and Target records directly). It compiles
    shaders once, and uses WARP only.
@@ -109,11 +109,30 @@ static const char *g_gd_hlsl =
 "  return o;\n"
 "}\n"
 /* the final picture onto the window */
-"cbuffer B : register(b0) { float4 rect; float4 uvr; };\n"
+"cbuffer B : register(b0) { float4 rect; float4 uvr; float4 px; };\n"
 "struct BO { float4 p : SV_Position; float2 t : TEXCOORD0; };\n"
 "BO vs_blit(uint id : SV_VertexID) { BO o; float2 q = float2(id & 1, id >> 1);\n"
 "  o.p = float4(rect.x + q.x * rect.z, rect.y - q.y * rect.w, 0, 1); o.t = q * uvr.xy; return o; }\n"
-"float4 ps_blit(BO i) : SV_Target { return float4(tx.Sample(sm, i.t).rgb, 1); }\n";
+/* px.xy: one pixel of the drawn picture. px.z: how many of them make one on the screen (more than 2: read them
+   all, or edges flicker). px.w: smooth the edges first. An edge is found by brightness, and the picture is mixed
+   along it, never across. */
+"float3 rd(float2 t) { return tx.SampleLevel(sm, clamp(t, 0, uvr.xy), 0).rgb; }\n"
+"float lum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\n"
+"float3 edge(float2 t) {\n"
+"  float3 c = rd(t); float m = lum(c), a = lum(rd(t + px.xy * float2(-1, -1))), b = lum(rd(t + px.xy * float2(1, -1))),\n"
+"    d = lum(rd(t + px.xy * float2(-1, 1))), e = lum(rd(t + px.xy));\n"
+"  float lo = min(m, min(min(a, b), min(d, e))), hi = max(m, max(max(a, b), max(d, e)));\n"
+"  if (hi - lo < max(0.04, hi * 0.125)) return c;\n"
+"  float2 g = float2((d + e) - (a + b), (a + d) - (b + e));\n"
+"  g = clamp(g / (min(abs(g.x), abs(g.y)) + max((a + b + d + e) * 0.03125, 0.0078125)), -8, 8) * px.xy;\n"
+"  float3 n = (rd(t - g / 6) + rd(t + g / 6)) * 0.5, w = n * 0.5 + (rd(t - g * 0.5) + rd(t + g * 0.5)) * 0.25;\n"
+"  float l = lum(w); return l < lo || l > hi ? n : w; }\n"
+"float4 ps_blit(BO i) : SV_Target {\n"
+"  int n = (int)clamp(ceil(px.z * 0.5 - 0.01), 1, 4); float3 s = 0;\n"
+"  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {\n"
+"    float2 t = i.t + px.xy * px.z * ((float2(x, y) + 0.5) / n - 0.5);\n"
+"    if (px.w > 0) s += edge(t); else s += rd(t); }\n"
+"  return float4(s / (n * n), 1); }\n";
 
 static void *gd_compile(const char *entry, const char *model)
 {
@@ -168,14 +187,10 @@ static ID3D11PixelShader *gd_shader(const GdConst *k)
     return cache[last].ps;
 }
 
+#include "ge_card.inc"
 static int gd_init(void)
 {
-    /* WARP only, on the processor: this PC bluescreens when its NVIDIA graphics card is
-       under load, so the port never creates a hardware device. */
-    D3D_FEATURE_LEVEL fl;
-    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
-                                   D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
-    int warp = 1;
+    HRESULT hr = card_device();                    /* the processor, unless a card was chosen (ge_card.inc) */
     if (FAILED(hr)) {
         rt_log("GE: Direct3D 11 is not available; drawing with the older renderer");
         return 0;
@@ -197,13 +212,14 @@ static int gd_init(void)
     ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_vb);
     D3D11_BUFFER_DESC cd = {sizeof(GdConst), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
     ID3D11Device_CreateBuffer(g_dev, &cd, NULL, &g_cb);
-    cd.ByteWidth = 32;
+    cd.ByteWidth = 48;
     ID3D11Device_CreateBuffer(g_dev, &cd, NULL, &g_cb_blit);
     D3D11_RASTERIZER_DESC rd = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, FALSE, TRUE, FALSE, FALSE};
     ID3D11Device_CreateRasterizerState(g_dev, &rd, &g_rs);
     for (int i = 0; i < 8; i++) {
         D3D11_SAMPLER_DESC s = {0};
         s.Filter = (i & 1) ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_MIN_MAG_MIP_POINT;
+        if ((i & 1) && g_card) { s.Filter = D3D11_FILTER_ANISOTROPIC; s.MaxAnisotropy = (UINT)g_set.aniso; }   /* costs a card next to nothing */
         s.AddressU = (i & 2) ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
         s.AddressV = (i & 4) ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
         s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -212,7 +228,6 @@ static int gd_init(void)
     }
     g_gd_thread = GetCurrentThreadId();
     { void prof_start(void); prof_start(); }
-    rt_log("GE: drawing with Direct3D 11 %s", warp ? "WARP (software)" : "hardware acceleration");
     return 1;
 }
 
@@ -683,6 +698,49 @@ static void gd_stats_tick(void)
 
 /* ------------------------------------------------------------------ the window */
 
+/* F3: how many new pictures a second the game shows, top left. Written with Windows' own text drawing, twice a second. */
+static void gd_fps(int ch)
+{
+    enum { FW = 160, FH = 44 };
+    static ID3D11Texture2D *tex; static ID3D11ShaderResourceView *srv;
+    static HDC dc; static u32 *px; static u64 since; static int n;
+    u64 now = gd_now_us();
+    n++;
+    if (!since) since = now;
+    int due = now - since >= 500000;
+    double fps = due ? n * 1e6 / (double)(now - since) : 0;
+    if (due) { since = now; n = 0; }
+    if (!g_set.fps) return;
+    if (!tex) {
+        BITMAPINFO bi = {{sizeof bi.bmiHeader, FW, -FH, 1, 32, BI_RGB}};
+        D3D11_TEXTURE2D_DESC d = {FW, FH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        dc = CreateCompatibleDC(NULL);
+        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (!bm || FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &tex))) { g_set.fps = 0; return; }
+        ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)tex, NULL, &srv);
+        SelectObject(dc, bm);
+        SelectObject(dc, CreateFontA(-30, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI"));
+        SetTextColor(dc, RGB(120, 230, 120)); SetBkColor(dc, RGB(12, 16, 22));
+        due = 1;
+    }
+    if (due) {
+        char s[32]; RECT r = {0, 0, FW, FH};
+        snprintf(s, sizeof s, fps > 0 ? " %.0f FPS" : " ... FPS", fps);
+        ExtTextOutA(dc, 0, 1, ETO_OPAQUE, &r, s, (UINT)strlen(s), NULL);
+        GdiFlush();
+        ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)tex, 0, NULL, px, FW * 4, 0);
+    }
+    D3D11_MAPPED_SUBRESOURCE m;
+    float k = ch / 1080.0f < 0.5f ? 0.5f : ch / 1080.0f, c[12] = {-1, 1, 2, 2, 1, 1, 0, 0, 1.0f / FW, 1.0f / FH, 1, 0};
+    if (FAILED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb_blit, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, c, sizeof c);
+    ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)g_cb_blit, 0);
+    D3D11_VIEWPORT vp = {12 * k, 12 * k, FW * k, FH * k, 0, 1};
+    ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);
+    ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &srv);
+    ID3D11DeviceContext_Draw(g_ctx, 4, 0);
+}
+
 static int gd_present(Target *t, HWND hwnd, int widescreen)
 {
     GdTarget *g = t->gd;
@@ -739,7 +797,8 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     if ((double)cw / ch > aspect) dw = (int)(ch * aspect); else dh = (int)(cw / aspect);
     int s = t->s;
     float vis_w = (float)((t->w >= 480 ? 480 : t->w) * s), vis_h = (float)((t->h >= 272 ? 272 : t->h) * s);
-    float cbuf[8] = {-(float)dw / cw, (float)dh / ch, 2.0f * dw / cw, 2.0f * dh / ch, vis_w / g->W, vis_h / g->H, 0, 0};
+    float cbuf[12] = {-(float)dw / cw, (float)dh / ch, 2.0f * dw / cw, 2.0f * dh / ch, vis_w / g->W, vis_h / g->H, 0, 0,
+                      1.0f / g->W, 1.0f / g->H, vis_h / dh > 1 ? vis_h / dh : 1, (float)g_set.edges};
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb_blit, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, cbuf, sizeof cbuf);
@@ -760,9 +819,11 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     ID3D11DeviceContext_VSSetShader(g_ctx, g_vs_blit, NULL, 0);
     ID3D11DeviceContext_PSSetShader(g_ctx, g_ps_blit, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(g_ctx, 0, 1, &g_cb_blit);
+    ID3D11DeviceContext_PSSetConstantBuffers(g_ctx, 0, 1, &g_cb_blit);
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &g->color_srv);
     ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp[1 | 6]);
     ID3D11DeviceContext_Draw(g_ctx, 4, 0);
+    gd_fps(ch);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &none);
     ID3D11DeviceContext_Flush(g_ctx);
