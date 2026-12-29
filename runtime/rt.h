@@ -97,6 +97,7 @@ typedef struct {
     int unlock_all;     /* every unlockable item is unlocked (unlock.c) */
     int renderer;       /* always 1 (Direct3D WARP); the built-in renderer is only the backup when WARP fails */
     int skip_intro;     /* the two logo movies end at once */
+    int level_30;       /* levels: a picture stays up for two screen refreshes */
     int fast_loading;   /* loading screens: few pictures, no waiting for the screen refresh */
     int saber_blur;     /* widest swing blur of a lightsaber, percent of the original */
     int fps;            /* frames per second in the corner (F3) */
