@@ -284,7 +284,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     size_t npx = (size_t)t->w * t->s * t->h * t->s;
     if (was.color && was.w * was.s == t->w * t->s && was.h * was.s == t->h * t->s) {
         t->color = was.color; t->depth = was.depth; t->gd = was.gd;
-        memset(t->depth, 0, npx * 2);
+        if (!t->gd) memset(t->depth, 0, npx * 2);      /* Direct3D and Vulkan have their own */
         if (t->gd) gd_target_reset(t->gd);
     } else {
         free(was.color); free(was.depth);
@@ -296,7 +296,14 @@ static Target *get_target(u32 addr, int stride, int fmt)
     vram_to_target(t);
     t->last_used = g_frame;
     g_perf_newrt_us += now_us() - nt0; g_perf_newrts++;
-    rt_log("GE: render target %08X, %dx%d (stride %d, format %d), drawn at %dx%d", t->addr, t->w, t->h, t->stride, fmt, t->w * t->s, t->h * t->s);
+    /* the glow pass comes by here several times a picture: each kind is worth one line */
+    static struct { u32 addr; int stride, fmt, s; } said[64]; static int nsaid;
+    int k = 0;
+    while (k < nsaid && !(said[k].addr == t->addr && said[k].stride == t->stride && said[k].fmt == fmt && said[k].s == t->s)) k++;
+    if (k == nsaid) {
+        if (nsaid < 64) { said[k].addr = t->addr; said[k].stride = t->stride; said[k].fmt = fmt; said[k].s = t->s; nsaid++; }
+        rt_log("GE: render target %08X, %dx%d (stride %d, format %d), drawn at %dx%d", t->addr, t->w, t->h, t->stride, fmt, t->w * t->s, t->h * t->s);
+    }
     return t;
 }
 
