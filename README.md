@@ -126,7 +126,7 @@ The pack is made from your own ISO: keep it to yourself, and don't share it or a
 
 This is a static recompilation, not an emulator. `psp2c.py` reads the game's own program, `PSP_GAME/SYSDIR/BOOT.BIN` (the unencrypted copy of `EBOOT.BIN` on the disc),, straight out of **your** ISO and translates its MIPS (Allegrex) code into C, one C function per game function. The `runtime/` folder is the C code that stands in for the PSP: its system calls (threads, files, memory), the screen, the controls, the sound, the movies and the GE graphics chip. The Zig C compiler turns all of that into a Windows program on your PC.
 
-The picture is drawn with Direct3D 11: on the processor (WARP), or on the graphics card you choose on the start menu's Graphics page (`native_gpu.txt`).
+The picture is drawn with Direct3D 11: on the processor (WARP), or on the graphics card you choose on the start menu's Graphics page (`native_gpu.txt`). With a card, Vulkan can draw instead (Graphics page, or `api=vulkan` in `native_settings.txt`; `runtime/ge_vk.inc`). It is new: tested on one Intel chip only, not on NVIDIA or AMD, and it has no TAA yet. If it can't start, Direct3D 11 draws and `native_log.txt` says why.
 
 When the game reaches code that wasn't translated yet, the program saves the address (`native_learned.txt`) and closes. The launcher translates that too, builds again and starts the game again. So the port keeps learning the game as you play it.
 
@@ -161,9 +161,10 @@ Processors without AVX2 get a build for any 64-bit processor automatically. `bui
 
 ## Credits
 
-- **[Wastelander121](https://github.com/Wastelander121/tfu2-wii-pc-port)**: the smoothed edges, the sharper textures at a slant (anisotropic filtering) and the frame rate display follow their work on [The Force Unleashed II port](https://github.com/philippberk3l-ops/tfu2-wii-pc-port), where they built the anti-aliasing, the Vulkan renderer, faster drawing and many of the launcher's settings. The code here is written anew for the PSP games. Thank you!
+- **[Wastelander121](https://github.com/Wastelander121/tfu2-wii-pc-port)**: the smoothed edges, the sharper textures at a slant (anisotropic filtering), the frame rate display and the Vulkan renderer follow their work on [The Force Unleashed II port](https://github.com/philippberk3l-ops/tfu2-wii-pc-port), where they built the anti-aliasing, the Vulkan renderer, faster drawing and many of the launcher's settings. The code here is written anew for the PSP games. Thank you!
 - **[xbenjames](https://github.com/xbenjames/SWBF3-PC)**: the launcher's look, the release layout and the version numbers follow their Star Wars Battlefront III PC port. No code from it is used.
 - **The PPSSPP emulator project**: the documentation of the PSP hardware and its system calls, and the ATRAC3plus sound decoder in `runtime/at3`, which comes from FFmpeg (LGPL 2.1, licence included).
+- **The Khronos Group**: the part of the Vulkan headers in `runtime/vk_min.h` (Apache 2.0, `runtime/VULKAN_LICENSE.txt`).
 - **Zig** (the C compiler that builds the game on your PC; the release exe carries it, MIT licence) and **PyInstaller** (which packs the launcher into an exe).
 
 ## Legal

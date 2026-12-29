@@ -100,6 +100,7 @@ typedef struct {
     int fast_loading;   /* loading screens: few pictures, no waiting for the screen refresh */
     int saber_blur;     /* widest swing blur of a lightsaber, percent of the original */
     int fps;            /* frames per second in the corner (F3) */
+    int api;            /* 1: Vulkan instead of Direct3D 11 (ge_vk.inc) */
     int aniso, edges;   /* sharp textures at a slant (1 to 16, on a graphics card); smoothed edges */
 } Settings;
 extern Settings g_set;

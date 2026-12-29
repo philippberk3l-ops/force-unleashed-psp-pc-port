@@ -6,6 +6,10 @@ Not released yet
 - With a card: 6 and 8 times the PSP's picture size, and sharper textures at a slant (anisotropic filtering).
 - Smoothed edges, and pictures bigger than the window are averaged down instead of flickering.
 - F3 shows the frames per second.
+- Vulkan as a second way to draw with a card, next to Direct3D 11 (Graphics page, or api=vulkan in
+  native_settings.txt). Direct3D 11 stays the default and takes over if Vulkan can't start. New: tested on one Intel
+  chip only, not on NVIDIA or AMD, and without TAA. It follows Wastelander121's Vulkan renderer in the same port.
+- The log names the card, its driver and how evenly the pictures come ("frame times").
 - Thanks to Wastelander121, whose work on The Force Unleashed II port the smoothed edges, the filtering and the
   frame rate display follow.
 

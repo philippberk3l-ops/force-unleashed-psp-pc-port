@@ -64,7 +64,11 @@ static HRESULT card_device(void)                    /* the device of the chosen 
                     if (g_ctx) { ID3D11DeviceContext_Release(g_ctx); g_ctx = NULL; }
                     if (g_dev) { ID3D11Device_Release(g_dev); g_dev = NULL; }
                     card_ended_well(); g_card = 0; hr = S_OK;
-                } else rt_log("GE: drawing with Direct3D 11 on %ls", d.Description);
+                } else {
+                    LARGE_INTEGER v = {{0}};
+                    IDXGIAdapter1_CheckInterfaceSupport(ad, &IID_IDXGIDevice, &v);
+                    rt_log("GE: drawing with Direct3D 11 on %ls (driver %u.%u.%u.%u)", d.Description, HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart));
+                }
             }
             IDXGIAdapter1_Release(ad); ad = NULL;
         }

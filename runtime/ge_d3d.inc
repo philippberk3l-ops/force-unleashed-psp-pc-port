@@ -20,6 +20,7 @@ typedef struct GdTarget {
     ID3D11ShaderResourceView *snap_srv, *color_srv;
     int snap_stale;                     /* drawn to since the sampling copy was taken */
     D3D11_RECT dirty;                   /* ... and where: the copy only needs this part */
+    struct VkTarget *vk;                /* the same in Vulkan (ge_vk.inc) */
 } GdTarget;
 
 typedef struct { float x, y, z, w; float r, g, b, a; float u, v, fog, pad; } GdVert;
@@ -32,6 +33,23 @@ typedef struct {
     int m3[4];      /* palette lookup: on (2: one byte of a 32-bit pixel), shift, mask, start | target format << 8 */
     float ex[4];    /* texture width in texels */
 } GdConst;
+
+/* ge_vk.inc draws instead of all this when Vulkan was chosen: g_vk 1. (2, test runs: both, to compare) */
+static int g_vk;
+struct VkTex;
+static int vk_init(void);
+static struct VkTarget *vk_target_new(int W, int H, float far_end);
+static void vk_target_reset(struct VkTarget *t, float far_end);
+static void vk_target_free(struct VkTarget *t);
+static void vk_target_upload(struct VkTarget *t, const u32 *px);
+static void vk_target_download(struct VkTarget *t, u32 *px);
+static void vk_compare(struct VkTarget *t, const u32 *px);
+static struct VkTex *vk_tex_new(int w, int h, int levels, const D3D11_SUBRESOURCE_DATA *sd);
+static void vk_tex_free(struct VkTex *t);
+static void vk_submit(const Raster *Q, struct VkTarget *g, int n);
+static int vk_present(Target *t, HWND hwnd, int widescreen);
+static void vk_kick(void);
+static void gd_pace(void);
 
 static DWORD g_gd_thread;
 static ID3D11Device *g_dev;
@@ -191,6 +209,11 @@ static ID3D11PixelShader *gd_shader(const GdConst *k)
 static void taa_start(void);
 static int gd_init(void)
 {
+    if ((g_vk = vk_init()) == 1) {                 /* Vulkan, if chosen and there (ge_vk.inc) */
+        g_gd_thread = GetCurrentThreadId();
+        { void prof_start(void); prof_start(); }
+        return 1;
+    }
     HRESULT hr = card_device();                    /* the processor, unless a card was chosen (ge_card.inc) */
     if (FAILED(hr)) {
         rt_log("GE: Direct3D 11 is not available; drawing with the older renderer");
@@ -283,6 +306,7 @@ static GdTarget *gd_target_new(int W, int H)
 again:;
     GdTarget *g = need_mem(1, sizeof *g);
     g->W = W; g->H = H;
+    if (g_vk) { g->vk = vk_target_new(W, H, 1.0f); if (g_vk == 1) return g; }
     D3D11_TEXTURE2D_DESC d = {(UINT)W, (UINT)H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->color);
@@ -313,6 +337,7 @@ again:;
 static void gd_target_free(GdTarget *g)
 {
     if (!g) return;
+    if (g->vk) vk_target_free(g->vk);
     GD_RELEASE(g->rtv); GD_RELEASE(g->dsv); GD_RELEASE(g->snap_srv); GD_RELEASE(g->color_srv);
     GD_RELEASE(g->color); GD_RELEASE(g->depth); GD_RELEASE(g->snap); GD_RELEASE(g->stage);
     free(g);
@@ -321,18 +346,21 @@ static void gd_target_free(GdTarget *g)
 /* As good as new, without making it anew. */
 static void gd_target_reset(GdTarget *g)
 {
+    if (g_vk) { vk_target_reset(g->vk, 1.0f); if (g_vk == 1) return; }
     ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_upload(GdTarget *g, const u32 *px)
 {
+    if (g_vk) { vk_target_upload(g->vk, px); if (g_vk == 1) return; }
     ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g->color, 0, NULL, px, (UINT)g->W * 4, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_download(GdTarget *g, u32 *px)
 {
+    if (g_vk == 1) { vk_target_download(g->vk, px); return; }
     if (!g->stage) {
         D3D11_TEXTURE2D_DESC d = {(UINT)g->W, (UINT)g->H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
         ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->stage);
@@ -342,15 +370,17 @@ static void gd_target_download(GdTarget *g, u32 *px)
     if (FAILED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g->stage, 0, D3D11_MAP_READ, 0, &m))) return;
     for (int y = 0; y < g->H; y++) memcpy(px + (size_t)y * g->W, (u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)g->W * 4);
     ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)g->stage, 0);
+    if (g_vk) vk_compare(g->vk, px);
 }
 
-typedef struct GdTex { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; } GdTex;
+typedef struct GdTex { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; struct VkTex *vk; } GdTex;
 
 static GdTex *gd_tex_new(int w, int h, const u32 *px)
 {
     GdTex *t = calloc(1, sizeof *t);
     D3D11_TEXTURE2D_DESC d = {(UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA sd = {px, (UINT)w * 4, 0};
+    if (g_vk) { t->vk = vk_tex_new(w, h, 1, &sd); if (g_vk == 1) return t; }
     ID3D11Device_CreateTexture2D(g_dev, &d, &sd, &t->tex);
     ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
     return t;
@@ -359,6 +389,7 @@ static GdTex *gd_tex_new(int w, int h, const u32 *px)
 static void gd_tex_free(GdTex *t)
 {
     if (!t) return;
+    if (t->vk) vk_tex_free(t->vk);
     GD_RELEASE(t->srv); GD_RELEASE(t->tex);
     free(t);
 }
@@ -534,6 +565,7 @@ static void gd_submit_(void)
     int n = g_ngb;
     g_ngb = 0;
     if (!g) return;
+    if (g_vk) { vk_submit(Q, g->vk, n); if (g_vk == 1) { t->gpu_dirty = 1; return; } }
 
     /* vertices */
     UINT bytes = (UINT)n * sizeof(GdVert);
@@ -759,6 +791,9 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
 {
     GdTarget *g = t->gd;
     if (!g || !hwnd) return 0;
+    gd_pace();
+    if (g_vk == 1) return vk_present(t, hwnd, widescreen);
+    if (g_vk) vk_kick();
     RECT rc;
     GetClientRect(hwnd, &rc);
     int cw = rc.right > 0 ? rc.right : 1, ch = rc.bottom > 0 ? rc.bottom : 1;
@@ -846,3 +881,5 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     gd_stats_tick();
     return 1;
 }
+
+#include "ge_vk.inc"

@@ -36,6 +36,7 @@ void settings_load(void)
                   "# scale: inner picture size, 1 = PSP (480x272), 2 = 960x544, 3 = 1440x816, 4 = 1920x1088, up to 8 on a graphics card\n"
                   "# edges: 1 = smoothed edges, 2 = TAA, very smooth (only on a graphics card)\n"
                   "# aniso: sharper textures at a slant, 1 to 16 (only on a graphics card)\n"
+                  "# api: vulkan = draw with Vulkan instead of Direct3D 11 (only with a graphics card)\napi=d3d11\n"
                   "scale=2\n"
                   "# widescreen: 1 = fill a 16:9 screen\nwidescreen=0\n"
                   "# smooth: 1 = smooth (filtered) textures\nsmooth=1\n"
@@ -60,6 +61,7 @@ void settings_load(void)
         v[strcspn(v, "\r\n")] = 0;
         int n = atoi(v);
         if (!strcmp(line, "scale")) g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n;
+        else if (!strcmp(line, "api")) g_set.api = !strncmp(v, "vulkan", 6) || n == 1;
         else if (!strcmp(line, "aniso")) g_set.aniso = n < 1 ? 1 : n > 16 ? 16 : n;
         else if (!strcmp(line, "fps")) g_set.fps = n != 0;
         else if (!strcmp(line, "edges")) g_set.edges = n < 0 || n > 2 ? 0 : n;

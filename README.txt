@@ -18,6 +18,9 @@ builds it in and starts the game again by itself. So it is normal that the windo
 PROCESSOR: best with AVX2 and FMA (Intel Core from the 4th generation, 2013, on; AMD from 2015 on, and every Ryzen).
 The processor draws the picture, so a bigger picture size costs speed. A graphics card is much faster:
 choose it on the start menu's Graphics page.
+With a card you can also choose Vulkan instead of Direct3D 11. That is
+new and was tested on one Intel chip only; without TAA so far. If it
+can't start, Direct3D 11 draws.
 
 CONTROLS: keyboard (WASD move, arrows d-pad, K/Space Cross, L Circle, J Square, I Triangle, Q/E L/R, Enter Start,
 Backspace Select), an Xbox controller, or a PlayStation controller by USB or Bluetooth, without Steam: DualSense
