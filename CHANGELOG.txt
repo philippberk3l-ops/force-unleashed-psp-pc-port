@@ -1,5 +1,19 @@
 Force Unleashed PC - changes
 
+0.2.3 (29 December 2026)
+- The game no longer runs too fast. It waits for the next picture by reading the clock over and over, and every
+  reading pushed our clock a little ahead: the menus ran at double speed. After them the clock was so far ahead that
+  the screen stayed black for up to half a minute before a duel. Both are gone; menus run at 30 pictures a second,
+  the limit the game itself sets there.
+- Levels stay at 30 pictures a second or less: more sped parts of the game up. level_fps in native_settings.txt
+  changes it (30, 20 or 0 = no limit).
+- Sound effects are no longer drowned by the music: the music's volume was applied to them instead.
+- Sound effects are clean: played higher or lower than recorded they were harsh, because the nearest sample was
+  taken instead of a curve through four. In a test tone the noise is 30 dB lower.
+- Fewer crackles: a piece of sound that is not complete yet is waited for instead of being filled up with silence,
+  and volumes glide instead of jumping.
+- Sound comes about a tenth of a second sooner after what caused it.
+
 0.2.2 (22 December 2026)
 - Nothing to install any more: ForceUnleashedPC.exe brings everything it needs. It is about 85 MB now.
 
