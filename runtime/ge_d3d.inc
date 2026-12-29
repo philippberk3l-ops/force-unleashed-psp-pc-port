@@ -1,4 +1,4 @@
-/* ge_d3d.inc: the GE drawn with Direct3D 11 WARP, on the processor (never the graphics card).
+/* ge_d3d.inc: the GE drawn with Direct3D 11, on the processor (WARP) or on the graphics card you choose.
 
    Included into ge.c (it uses the Raster state and Target records directly). It compiles
    shaders once, and uses WARP only.
@@ -17,9 +17,11 @@ typedef struct GdTarget {
     ID3D11Texture2D *color, *depth, *snap, *stage;
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
-    ID3D11ShaderResourceView *snap_srv, *color_srv;
+    ID3D11ShaderResourceView *snap_srv, *color_srv, *depth_srv;   /* depth_srv: only for FSR 3 */
+    int st_stale;                       /* the stencil is only in the alpha (ge_fsr.inc) */
     int snap_stale;                     /* drawn to since the sampling copy was taken */
     D3D11_RECT dirty;                   /* ... and where: the copy only needs this part */
+    struct VkTarget *vk;                /* the same in Vulkan (ge_vk.inc) */
 } GdTarget;
 
 typedef struct { float x, y, z, w; float r, g, b, a; float u, v, fog, pad; } GdVert;
@@ -32,6 +34,23 @@ typedef struct {
     int m3[4];      /* palette lookup: on (2: one byte of a 32-bit pixel), shift, mask, start | target format << 8 */
     float ex[4];    /* texture width in texels */
 } GdConst;
+
+/* ge_vk.inc draws instead of all this when Vulkan was chosen: g_vk 1. (2, test runs: both, to compare) */
+static int g_vk;
+struct VkTex;
+static int vk_init(void);
+static struct VkTarget *vk_target_new(int W, int H, float far_end);
+static void vk_target_reset(struct VkTarget *t, float far_end);
+static void vk_target_free(struct VkTarget *t);
+static void vk_target_upload(struct VkTarget *t, const u32 *px);
+static void vk_target_download(struct VkTarget *t, u32 *px);
+static void vk_compare(struct VkTarget *t, const u32 *px);
+static struct VkTex *vk_tex_new(int w, int h, int levels, const D3D11_SUBRESOURCE_DATA *sd);
+static void vk_tex_free(struct VkTex *t);
+static void vk_submit(const Raster *Q, struct VkTarget *g, int n);
+static int vk_present(Target *t, HWND hwnd, int widescreen);
+static void vk_kick(void);
+static void gd_pace(void);
 
 static DWORD g_gd_thread;
 static ID3D11Device *g_dev;
@@ -109,11 +128,30 @@ static const char *g_gd_hlsl =
 "  return o;\n"
 "}\n"
 /* the final picture onto the window */
-"cbuffer B : register(b0) { float4 rect; float4 uvr; };\n"
+"cbuffer B : register(b0) { float4 rect; float4 uvr; float4 px; };\n"
 "struct BO { float4 p : SV_Position; float2 t : TEXCOORD0; };\n"
 "BO vs_blit(uint id : SV_VertexID) { BO o; float2 q = float2(id & 1, id >> 1);\n"
 "  o.p = float4(rect.x + q.x * rect.z, rect.y - q.y * rect.w, 0, 1); o.t = q * uvr.xy; return o; }\n"
-"float4 ps_blit(BO i) : SV_Target { return float4(tx.Sample(sm, i.t).rgb, 1); }\n";
+/* px.xy: one pixel of the drawn picture. px.z: how many of them make one on the screen (more than 2: read them
+   all, or edges flicker). px.w: smooth the edges first. An edge is found by brightness, and the picture is mixed
+   along it, never across. */
+"float3 rd(float2 t) { return tx.SampleLevel(sm, clamp(t, 0, uvr.xy), 0).rgb; }\n"
+"float lum(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }\n"
+"float3 edge(float2 t) {\n"
+"  float3 c = rd(t); float m = lum(c), a = lum(rd(t + px.xy * float2(-1, -1))), b = lum(rd(t + px.xy * float2(1, -1))),\n"
+"    d = lum(rd(t + px.xy * float2(-1, 1))), e = lum(rd(t + px.xy));\n"
+"  float lo = min(m, min(min(a, b), min(d, e))), hi = max(m, max(max(a, b), max(d, e)));\n"
+"  if (hi - lo < max(0.04, hi * 0.125)) return c;\n"
+"  float2 g = float2((d + e) - (a + b), (a + d) - (b + e));\n"
+"  g = clamp(g / (min(abs(g.x), abs(g.y)) + max((a + b + d + e) * 0.03125, 0.0078125)), -8, 8) * px.xy;\n"
+"  float3 n = (rd(t - g / 6) + rd(t + g / 6)) * 0.5, w = n * 0.5 + (rd(t - g * 0.5) + rd(t + g * 0.5)) * 0.25;\n"
+"  float l = lum(w); return l < lo || l > hi ? n : w; }\n"
+"float4 ps_blit(BO i) : SV_Target {\n"
+"  int n = (int)clamp(ceil(px.z * 0.5 - 0.01), 1, 4); float3 s = 0;\n"
+"  for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {\n"
+"    float2 t = i.t + px.xy * px.z * ((float2(x, y) + 0.5) / n - 0.5);\n"
+"    if (px.w > 0) s += edge(t); else s += rd(t); }\n"
+"  return float4(s / (n * n), 1); }\n";
 
 static void *gd_compile(const char *entry, const char *model)
 {
@@ -168,14 +206,16 @@ static ID3D11PixelShader *gd_shader(const GdConst *k)
     return cache[last].ps;
 }
 
+#include "ge_card.inc"
+static void taa_start(void);
 static int gd_init(void)
 {
-    /* WARP only, on the processor: this PC bluescreens when its NVIDIA graphics card is
-       under load, so the port never creates a hardware device. */
-    D3D_FEATURE_LEVEL fl;
-    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
-                                   D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
-    int warp = 1;
+    if ((g_vk = vk_init()) == 1) {                 /* Vulkan, if chosen and there (ge_vk.inc) */
+        g_gd_thread = GetCurrentThreadId();
+        { void prof_start(void); prof_start(); }
+        return 1;
+    }
+    HRESULT hr = card_device();                    /* the processor, unless a card was chosen (ge_card.inc) */
     if (FAILED(hr)) {
         rt_log("GE: Direct3D 11 is not available; drawing with the older renderer");
         return 0;
@@ -197,22 +237,23 @@ static int gd_init(void)
     ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_vb);
     D3D11_BUFFER_DESC cd = {sizeof(GdConst), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
     ID3D11Device_CreateBuffer(g_dev, &cd, NULL, &g_cb);
-    cd.ByteWidth = 32;
+    cd.ByteWidth = 48;
     ID3D11Device_CreateBuffer(g_dev, &cd, NULL, &g_cb_blit);
     D3D11_RASTERIZER_DESC rd = {D3D11_FILL_SOLID, D3D11_CULL_NONE, FALSE, 0, 0, 0, FALSE, TRUE, FALSE, FALSE};
     ID3D11Device_CreateRasterizerState(g_dev, &rd, &g_rs);
     for (int i = 0; i < 8; i++) {
         D3D11_SAMPLER_DESC s = {0};
         s.Filter = (i & 1) ? D3D11_FILTER_MIN_MAG_MIP_LINEAR : D3D11_FILTER_MIN_MAG_MIP_POINT;
+        if ((i & 1) && g_card) { s.Filter = D3D11_FILTER_ANISOTROPIC; s.MaxAnisotropy = (UINT)g_set.aniso; }   /* costs a card next to nothing */
         s.AddressU = (i & 2) ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
         s.AddressV = (i & 4) ? D3D11_TEXTURE_ADDRESS_CLAMP : D3D11_TEXTURE_ADDRESS_WRAP;
         s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
         s.MaxLOD = D3D11_FLOAT32_MAX;
         ID3D11Device_CreateSamplerState(g_dev, &s, &g_samp[i]);
     }
+    taa_start();
     g_gd_thread = GetCurrentThreadId();
     { void prof_start(void); prof_start(); }
-    rt_log("GE: drawing with Direct3D 11 %s", warp ? "WARP (software)" : "hardware acceleration");
     return 1;
 }
 
@@ -260,12 +301,15 @@ static void gd_mark_dirty(GdTarget *g, const D3D11_RECT *sc, const GdVert *v, in
     if (r.bottom > g->dirty.bottom) g->dirty.bottom = r.bottom;
 }
 
+static void fsr_leave(GdTarget *g);
+static void taa_gone(GdTarget *g);
 static GdTarget *gd_target_new(int W, int H)
 {
     int tries = 0;
 again:;
     GdTarget *g = need_mem(1, sizeof *g);
     g->W = W; g->H = H;
+    if (g_vk) { g->vk = vk_target_new(W, H, 1.0f); if (g_vk == 1) return g; }
     D3D11_TEXTURE2D_DESC d = {(UINT)W, (UINT)H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->color);
@@ -275,7 +319,16 @@ again:;
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->snap);
     ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g->snap, NULL, &g->snap_srv);
     d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    if (g_fsr) { d.Format = DXGI_FORMAT_R24G8_TYPELESS; d.BindFlags |= D3D11_BIND_SHADER_RESOURCE; }     /* (its depth is read, too) */
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->depth);
+    if (g_fsr) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC zd; memset(&zd, 0, sizeof zd);
+        zd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; zd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        D3D11_SHADER_RESOURCE_VIEW_DESC zv; memset(&zv, 0, sizeof zv);
+        zv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; zv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; zv.Texture2D.MipLevels = 1;
+        ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, &zd, &g->dsv);
+        ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g->depth, &zv, &g->depth_srv);
+    } else
     ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, NULL, &g->dsv);
     if (!g->rtv || !g->color_srv || !g->snap_srv || !g->dsv) {      /* out of memory: wait for some */
         gd_target_free(g);
@@ -296,6 +349,9 @@ again:;
 static void gd_target_free(GdTarget *g)
 {
     if (!g) return;
+    if (g->vk) vk_target_free(g->vk);
+    taa_gone(g);
+    GD_RELEASE(g->depth_srv);
     GD_RELEASE(g->rtv); GD_RELEASE(g->dsv); GD_RELEASE(g->snap_srv); GD_RELEASE(g->color_srv);
     GD_RELEASE(g->color); GD_RELEASE(g->depth); GD_RELEASE(g->snap); GD_RELEASE(g->stage);
     free(g);
@@ -304,18 +360,26 @@ static void gd_target_free(GdTarget *g)
 /* As good as new, without making it anew. */
 static void gd_target_reset(GdTarget *g)
 {
+    if (g_vk) { vk_target_reset(g->vk, 1.0f); if (g_vk == 1) return; }
+    taa_gone(g);
+    g->st_stale = 0;
     ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_upload(GdTarget *g, const u32 *px)
 {
+    if (g_vk) { vk_target_upload(g->vk, px); if (g_vk == 1) return; }
+    fsr_leave(g);
+    g->st_stale = g_fsr;
     ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g->color, 0, NULL, px, (UINT)g->W * 4, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_download(GdTarget *g, u32 *px)
 {
+    if (g_vk == 1) { vk_target_download(g->vk, px); return; }
+    fsr_leave(g);
     if (!g->stage) {
         D3D11_TEXTURE2D_DESC d = {(UINT)g->W, (UINT)g->H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
         ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->stage);
@@ -325,15 +389,17 @@ static void gd_target_download(GdTarget *g, u32 *px)
     if (FAILED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g->stage, 0, D3D11_MAP_READ, 0, &m))) return;
     for (int y = 0; y < g->H; y++) memcpy(px + (size_t)y * g->W, (u8 *)m.pData + (size_t)y * m.RowPitch, (size_t)g->W * 4);
     ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)g->stage, 0);
+    if (g_vk) vk_compare(g->vk, px);
 }
 
-typedef struct GdTex { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; } GdTex;
+typedef struct GdTex { ID3D11Texture2D *tex; ID3D11ShaderResourceView *srv; struct VkTex *vk; } GdTex;
 
 static GdTex *gd_tex_new(int w, int h, const u32 *px)
 {
     GdTex *t = calloc(1, sizeof *t);
     D3D11_TEXTURE2D_DESC d = {(UINT)w, (UINT)h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA sd = {px, (UINT)w * 4, 0};
+    if (g_vk) { t->vk = vk_tex_new(w, h, 1, &sd); if (g_vk == 1) return t; }
     ID3D11Device_CreateTexture2D(g_dev, &d, &sd, &t->tex);
     ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)t->tex, NULL, &t->srv);
     return t;
@@ -342,6 +408,7 @@ static GdTex *gd_tex_new(int w, int h, const u32 *px)
 static void gd_tex_free(GdTex *t)
 {
     if (!t) return;
+    if (t->vk) vk_tex_free(t->vk);
     GD_RELEASE(t->srv); GD_RELEASE(t->tex);
     free(t);
 }
@@ -410,6 +477,8 @@ static int g_ngb;
 static Raster g_gb_state;                 /* the state the batched vertices are drawn with */
 static GdTex *g_gb_tex;
 
+static int g_gb_moves;                    /* the batch has 3D things with a last place (TAA) */
+#include "ge_taa.inc"
 extern u64 g_gd_zout;
 static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, const Vtx *colsrc)
 {
@@ -433,6 +502,15 @@ static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, con
     o->v = through && Q->uv_h ? v->v / Q->uv_h : v->v;
     o->fog = v->fog;
     o->pad = 0;
+    if (!g_taa) return;
+    float *l = g_gm[o - g_gb];
+    if (!through && !g_flat3d && v->pw > 0) {
+        float pw = 1.0f / v->pw;
+        l[0] = (v->px / W * 2 - 1) * pw; l[1] = (1 - v->py / H * 2) * pw; l[2] = pw;
+        g_gb_moves = 1;
+    } else { l[0] = o->x; l[1] = o->y; l[2] = w; }
+    l[3] = 0;
+    if (!through && !g_flat3d && taa_scene(Q)) { o->x += 2 * g_jx / (float)Q->t->gd->W * w; o->y -= 2 * g_jy / (float)Q->t->gd->H * w; }
 }
 
 static void gd_submit(void);
@@ -506,6 +584,7 @@ static void gd_submit_(void)
     int n = g_ngb;
     g_ngb = 0;
     if (!g) return;
+    if (g_vk) { vk_submit(Q, g->vk, n); if (g_vk == 1) { t->gpu_dirty = 1; return; } }
 
     /* vertices */
     UINT bytes = (UINT)n * sizeof(GdVert);
@@ -528,7 +607,7 @@ static void gd_submit_(void)
     if (st_alpha) { k.m2[2] = 1; k.m2[3] = Q->szpass == 2 ? Q->sref : 0; }
     for (int i = 0; i < 3; i++) { k.tenv[i] = Q->tenv[i] / 255.0f; k.fogc[i] = Q->fogc[i] / 255.0f; }
     k.ex[0] = (float)Q->uv_w;
-    if (Q->tex_on && (Q->tex_vram || (Q->tex_rt && Q->depal == 2))) { k.fogc[3] = (float)Q->s; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
+    if (Q->tex_on && (Q->tex_vram || (Q->tex_rt && Q->depal == 2))) { k.fogc[3] = (float)g->W / (float)t->w; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
     if (Q->tex_on && Q->tex_rt && Q->depal) { k.m3[0] = Q->depal; k.m3[1] = Q->dp_shift; k.m3[2] = Q->dp_mask; k.m3[3] = Q->dp_start | Q->tex_rt->fmt << 8; }
     k.uvxf[0] = Q->uvxf[0]; k.uvxf[1] = Q->uvxf[1]; k.uvxf[2] = Q->uvxf[2]; k.uvxf[3] = Q->uvxf[3];
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
@@ -630,6 +709,11 @@ static void gd_submit_(void)
     }
     D3D11_VIEWPORT vp = {0, 0, (float)g->W, (float)g->H, 0, 1};
     D3D11_RECT sc = {Q->sx0, Q->sy0, Q->sx1 + 1, Q->sy1 + 1};
+    if (g->W != t->w * Q->s) {                /* drawn smaller for FSR 3 */
+        float kx = (float)g->W / (float)(t->w * Q->s), ky = (float)g->H / (float)(t->h * Q->s);
+        sc.left = (LONG)((float)sc.left * kx); sc.top = (LONG)((float)sc.top * ky); sc.right = (LONG)ceilf((float)sc.right * kx - 0.01f); sc.bottom = (LONG)ceilf((float)sc.bottom * ky - 0.01f);
+    }
+    if (g->st_stale && !Q->clear && Q->stencil_on && ((Q->sfunc & 7) > 1 || Q->szpass > 2 || Q->szfail > 2 || Q->sfail > 2)) fsr_stencil(g);
     { ID3D11ShaderResourceView *none[2] = {NULL, NULL}; ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 2, none); }
     ID3D11DeviceContext_OMSetRenderTargets(g_ctx, 1, &g->rtv, g->dsv);
     ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);
@@ -650,6 +734,7 @@ static void gd_submit_(void)
     if (k.m3[0]) si &= ~1;                    /* indices can't be blended: read single pixels */
     ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp[si]);
     ID3D11DeviceContext_Draw(g_ctx, (UINT)n, first);
+    if (g_taa) { taa_motion(Q, g, first, (UINT)n); g_gb_moves = 0; }
     g_gd_batches++;
     gd_mark_dirty(g, &sc, g_gb, n);
     t->gpu_dirty = 1;
@@ -683,10 +768,56 @@ static void gd_stats_tick(void)
 
 /* ------------------------------------------------------------------ the window */
 
+/* F3: how many new pictures a second the game shows, top left. Written with Windows' own text drawing, twice a second. */
+static void gd_fps(int ch)
+{
+    enum { FW = 160, FH = 44 };
+    static ID3D11Texture2D *tex; static ID3D11ShaderResourceView *srv;
+    static HDC dc; static u32 *px; static u64 since; static int n;
+    u64 now = gd_now_us();
+    n++;
+    if (!since) since = now;
+    int due = now - since >= 500000;
+    double fps = due ? n * 1e6 / (double)(now - since) : 0;
+    if (due) { since = now; n = 0; }
+    if (!g_set.fps) return;
+    if (!tex) {
+        BITMAPINFO bi = {{sizeof bi.bmiHeader, FW, -FH, 1, 32, BI_RGB}};
+        D3D11_TEXTURE2D_DESC d = {FW, FH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        dc = CreateCompatibleDC(NULL);
+        HBITMAP bm = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&px, NULL, 0);
+        if (!bm || FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &tex))) { g_set.fps = 0; return; }
+        ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)tex, NULL, &srv);
+        SelectObject(dc, bm);
+        SelectObject(dc, CreateFontA(-30, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, "Segoe UI"));
+        SetTextColor(dc, RGB(120, 230, 120)); SetBkColor(dc, RGB(12, 16, 22));
+        due = 1;
+    }
+    if (due) {
+        char s[32]; RECT r = {0, 0, FW, FH};
+        snprintf(s, sizeof s, fps > 0 ? " %.0f FPS" : " ... FPS", fps);
+        ExtTextOutA(dc, 0, 1, ETO_OPAQUE, &r, s, (UINT)strlen(s), NULL);
+        GdiFlush();
+        ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)tex, 0, NULL, px, FW * 4, 0);
+    }
+    D3D11_MAPPED_SUBRESOURCE m;
+    float k = ch / 1080.0f < 0.5f ? 0.5f : ch / 1080.0f, c[12] = {-1, 1, 2, 2, 1, 1, 0, 0, 1.0f / FW, 1.0f / FH, 1, 0};
+    if (FAILED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb_blit, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return;
+    memcpy(m.pData, c, sizeof c);
+    ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)g_cb_blit, 0);
+    D3D11_VIEWPORT vp = {12 * k, 12 * k, FW * k, FH * k, 0, 1};
+    ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);
+    ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &srv);
+    ID3D11DeviceContext_Draw(g_ctx, 4, 0);
+}
+
 static int gd_present(Target *t, HWND hwnd, int widescreen)
 {
     GdTarget *g = t->gd;
     if (!g || !hwnd) return 0;
+    gd_pace();
+    if (g_vk == 1) return vk_present(t, hwnd, widescreen);
+    if (g_vk) vk_kick();
     RECT rc;
     GetClientRect(hwnd, &rc);
     int cw = rc.right > 0 ? rc.right : 1, ch = rc.bottom > 0 ? rc.bottom : 1;
@@ -739,7 +870,8 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     if ((double)cw / ch > aspect) dw = (int)(ch * aspect); else dh = (int)(cw / aspect);
     int s = t->s;
     float vis_w = (float)((t->w >= 480 ? 480 : t->w) * s), vis_h = (float)((t->h >= 272 ? 272 : t->h) * s);
-    float cbuf[8] = {-(float)dw / cw, (float)dh / ch, 2.0f * dw / cw, 2.0f * dh / ch, vis_w / g->W, vis_h / g->H, 0, 0};
+    float cbuf[12] = {-(float)dw / cw, (float)dh / ch, 2.0f * dw / cw, 2.0f * dh / ch, vis_w / g->W, vis_h / g->H, 0, 0,
+                      1.0f / g->W, 1.0f / g->H, vis_h / dh > 1 ? vis_h / dh : 1, g_set.edges && !g_taa ? 1.0f : 0.0f};
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb_blit, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, cbuf, sizeof cbuf);
@@ -760,14 +892,19 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     ID3D11DeviceContext_VSSetShader(g_ctx, g_vs_blit, NULL, 0);
     ID3D11DeviceContext_PSSetShader(g_ctx, g_ps_blit, NULL, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(g_ctx, 0, 1, &g_cb_blit);
+    ID3D11DeviceContext_PSSetConstantBuffers(g_ctx, 0, 1, &g_cb_blit);
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &g->color_srv);
     ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp[1 | 6]);
     ID3D11DeviceContext_Draw(g_ctx, 4, 0);
+    gd_fps(ch);
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &none);
     ID3D11DeviceContext_Flush(g_ctx);
-    { u64 t0 = gd_now_us(); IDXGISwapChain_Present(g_swap, 0, 0); g_gd_present_us += gd_now_us() - t0; }
+    { u64 t0 = gd_now_us(); HRESULT shown = IDXGISwapChain_Present(g_swap, 0, 0); g_gd_present_us += gd_now_us() - t0; static int told; if (FAILED(shown) && !told++) rt_log("GE: the picture could not be shown (%08lX, the card says %08lX)", (unsigned long)shown, (unsigned long)ID3D11Device_GetDeviceRemovedReason(g_dev)); }
     /* flip model: the back buffer's view must be bound again each frame (kept, D3D11 rotates it) */
     gd_stats_tick();
     return 1;
 }
+
+#include "ge_vk.inc"
+#include "ge_small.inc"

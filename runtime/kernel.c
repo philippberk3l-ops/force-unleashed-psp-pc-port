@@ -68,6 +68,27 @@ u32 g_perf_flips;
 int g_perf_turn;                        /* speed-log stretches so far */
 u64 g_perf_pixels, g_perf_prims;
 
+/* The game's pictures one by one: an average hides the ones that stutter. */
+static float g_frame_ms[2048]; static int g_frames_n;
+void perf_frame(void)
+{
+    static u64 was; u64 now = now_us();
+    if (was && g_frames_n < 2048) g_frame_ms[g_frames_n++] = (float)(now - was) / 1000.f;
+    was = now;
+}
+static int by_ms(const void *a, const void *b) { float x = *(const float *)a, y = *(const float *)b; return (x > y) - (x < y); }
+static void frames_report(void)
+{
+    void ge_mode(char *to, size_t n);
+    char how[300]; int n = g_frames_n, late = 0; double sum = 0;
+    if (!n) return;
+    ge_mode(how, sizeof how);
+    for (int i = 0; i < n; i++) { sum += g_frame_ms[i]; late += g_frame_ms[i] > 50; }
+    qsort(g_frame_ms, (size_t)n, sizeof *g_frame_ms, by_ms);
+    rt_log("frames: %d, average %.1f ms, middle %.1f ms, slowest 1%% %.1f ms, slowest %.1f ms, %d over 50 ms | %s", n, sum / n, g_frame_ms[n / 2], g_frame_ms[n - 1 - n / 100], g_frame_ms[n - 1], late, how);
+    g_frames_n = 0;
+}
+
 static void perf_report(void)
 {
     static u64 t0, vb0;
@@ -98,6 +119,7 @@ static void perf_report(void)
     rt_log("perf: %.0f vblank/s, %.0f game frames/s | per second: GE %.0f ms (VRAM checks %.0f), present %.0f ms, sas %.0f ms, idle %.0f ms, game code+rest %.0f ms",
            (vblanks - vb0) / sec, g_perf_flips / sec, g_perf_ge / sec / 1000, g_perf_check / sec / 1000,
            g_perf_present / sec / 1000, g_perf_sas / sec / 1000, g_perf_idle / sec / 1000, other / sec / 1000);
+    frames_report();
     t0 = now; vb0 = vblanks; g_perf_turn++;
     g_perf_ge = g_perf_check = g_perf_present = g_perf_idle = g_perf_sas = 0; g_perf_flips = 0;
 }

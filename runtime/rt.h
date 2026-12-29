@@ -100,6 +100,10 @@ typedef struct {
     int level_fps;      /* most pictures a second in levels: 30, 20 or 0 = no limit */
     int fast_loading;   /* loading screens: few pictures, no waiting for the screen refresh */
     int saber_blur;     /* widest swing blur of a lightsaber, percent of the original */
+    int fps;            /* frames per second in the corner (F3) */
+    int api;            /* 1: Vulkan instead of Direct3D 11 (ge_vk.inc) */
+    int aniso, edges;   /* sharp textures at a slant (1 to 16, on a graphics card); smoothed edges */
+    int upscale, quality; /* 1: FSR 3, the 3D drawn smaller; 0 native, 1 quality, 2 balanced, 3 performance (on a graphics card) */
 } Settings;
 extern Settings g_set;
 void settings_load(void);

@@ -67,6 +67,9 @@ u32 g_ge_fb, g_ge_fb_stride;
 static void ge_flush(void);
 static void ge_flush_r(int why);
 /* Direct3D renderer (ge_d3d.inc) */
+static int g_taa;                         /* 1: TAA is on (ge_taa.inc) */
+static int g_fsr;                         /* 1: ... with FSR 3 making the picture (ge_fsr.inc) */
+static int g_flat3d;                      /* the drawing uses the 3D way, but without perspective: something flat */
 static int g_gd;                          /* 1: drawing with Direct3D WARP */
 struct GdTarget; struct GdTex;
 static struct GdTarget *gd_target_new(int W, int H);
@@ -74,6 +77,10 @@ static void gd_target_reset(struct GdTarget *g);
 static void gd_target_free(struct GdTarget *g);
 static void gd_target_upload(struct GdTarget *g, const u32 *px);
 static void gd_target_download(struct GdTarget *g, u32 *px);
+static int gd_full_copies(void);
+static int gd_target_pick(struct GdTarget *g, int s, int w, int h, u32 *px);
+static int gd_target_spread(struct GdTarget *g, int s, int w, int h, const u32 *px);
+static u32 g_small_px[512 * 512];           /* a target as the PSP has it, a pixel each (ge_small.inc) */
 static void gd_tex_free(struct GdTex *t);
 static void *g_defer[4096];
 static int g_ndefer;
@@ -112,6 +119,17 @@ static u32 target_bytes(Target *t) { return (u32)(t->stride * t->h * bpp_of_fb(t
    never flushed over memory the game itself wrote in the meantime. The game uses VRAM as
    scratch space while loading levels, so a flush of a stale copy corrupts its data. */
 static u64 vram_hash(Target *t);
+/* NATIVE_FULL_COPIES=2: is the small copy (g_small_px) what the whole picture (t->color) says? */
+static void small_check(Target *t, const char *what)
+{
+    static u64 n, bad;
+    u64 off = 0;
+    int s = t->s, W = t->w * s, h = s >> 1;
+    for (int y = 0; y < t->h; y++) for (int x = 0; x < t->w; x++) off += g_small_px[y * t->w + x] != t->color[(y * s + h) * W + x * s + h];
+    n++; bad += off != 0;
+    if (off || n % 256 == 0) rt_log("GE: small copy, %s of %08X (%dx%d, x%d): %llu pixels wrong (%llu copies, %llu not the same)", what, t->addr, t->w, t->h, s,
+                                   (unsigned long long)off, (unsigned long long)n, (unsigned long long)bad);
+}
 /* With Direct3D, drawing stays in Direct3D: VRAM is written when something reads it. */
 u64 g_perf_down_us, g_perf_downs, g_perf_newrt_us, g_perf_newrts, g_perf_submit_us;
 u64 g_perf_down_nth[8];             /* the same by place in the picture: the first one waits for the scene */
@@ -120,14 +138,16 @@ static void target_to_vram(Target *t)
     if (!g_gd || !t->gd || !t->gpu_dirty) return;
     ge_flush_r(13);
     u64 t0 = now_us();
-    gd_target_download(t->gd, t->color);
+    int small = t->w * t->h <= 512 * 512 && gd_target_pick(t->gd, t->s, t->w, t->h, g_small_px);
+    if (!small || gd_full_copies() == 2) gd_target_download(t->gd, t->color);
+    if (small && gd_full_copies() == 2) small_check(t, "read back");
     g_perf_down_us += now_us() - t0; g_perf_downs++;
     { static u64 fr; static int k; if (fr != g_frame) { fr = g_frame; k = 0; } g_perf_down_nth[k & 7] += now_us() - t0; k++; }
     { void prof_readback(void *who, u32 addr, int fmt); prof_readback(__builtin_return_address(0), t->addr, t->fmt); }
     int s = t->s, h = s >> 1, W = t->w * s, bpp = bpp_of_fb(t->fmt);
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
-            u32 col = t->color[(y * s + h) * W + x * s + h];
+            u32 col = small ? g_small_px[y * t->w + x] : t->color[(y * s + h) * W + x * s + h];
             u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
             if (bpp == 4) SW(a, argb_to_fb(col, 3)); else SH(a, (u16)argb_to_fb(col, t->fmt));
         }
@@ -147,7 +167,23 @@ static u64 vram_hash(Target *t)
 /* Load VRAM into the copy (after the game or a block transfer wrote VRAM itself). */
 static void vram_to_target(Target *t)
 {
-    int s = t->s, W = t->w * s, bpp = bpp_of_fb(t->fmt);
+    int s = t->s, W = t->w * s, bpp = bpp_of_fb(t->fmt), small = g_gd && t->gd && s > 1 && t->w * t->h <= 512 * 512;
+    if (small) {
+        for (int y = 0; y < t->h; y++)
+            for (int x = 0; x < t->w; x++) {
+                u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
+                g_small_px[y * t->w + x] = fb_to_argb(bpp == 4 ? LW(a) : LHU(a), t->fmt);
+            }
+        small = gd_target_spread(t->gd, s, t->w, t->h, g_small_px);
+        if (small && gd_full_copies() == 2) {       /* every pixel, not only the middle ones */
+            u64 off = 0;
+            gd_target_download(t->gd, t->color);
+            for (int y = 0; y < t->h * s; y++) for (int x = 0; x < W; x++) off += t->color[y * W + x] != g_small_px[y / s * t->w + x / s];
+            if (off) rt_log("GE: small copy, loading of %08X (%dx%d, x%d): %llu pixels wrong", t->addr, t->w, t->h, s, (unsigned long long)off);
+            small_check(t, "loading");
+        }
+    }
+    if (!small)
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
             u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
@@ -156,7 +192,7 @@ static void vram_to_target(Target *t)
                 for (int xx = 0; xx < s; xx++) t->color[(y * s + yy) * W + x * s + xx] = col;
         }
     t->vhash = vram_hash(t);
-    if (g_gd && t->gd) { gd_target_upload(t->gd, t->color); t->gpu_dirty = 0; }
+    if (g_gd && t->gd) { if (!small) gd_target_upload(t->gd, t->color); t->gpu_dirty = 0; }
 }
 
 /* If the game changed this target's VRAM since the GE last saw it, take the game's version. */
@@ -248,7 +284,7 @@ static Target *get_target(u32 addr, int stride, int fmt)
     size_t npx = (size_t)t->w * t->s * t->h * t->s;
     if (was.color && was.w * was.s == t->w * t->s && was.h * was.s == t->h * t->s) {
         t->color = was.color; t->depth = was.depth; t->gd = was.gd;
-        memset(t->depth, 0, npx * 2);
+        if (!t->gd) memset(t->depth, 0, npx * 2);      /* Direct3D and Vulkan have their own */
         if (t->gd) gd_target_reset(t->gd);
     } else {
         free(was.color); free(was.depth);
@@ -260,7 +296,14 @@ static Target *get_target(u32 addr, int stride, int fmt)
     vram_to_target(t);
     t->last_used = g_frame;
     g_perf_newrt_us += now_us() - nt0; g_perf_newrts++;
-    rt_log("GE: render target %08X, %dx%d (stride %d, format %d), drawn at %dx%d", t->addr, t->w, t->h, t->stride, fmt, t->w * t->s, t->h * t->s);
+    /* the glow pass comes by here several times a picture: each kind is worth one line */
+    static struct { u32 addr; int stride, fmt, s; } said[64]; static int nsaid;
+    int k = 0;
+    while (k < nsaid && !(said[k].addr == t->addr && said[k].stride == t->stride && said[k].fmt == fmt && said[k].s == t->s)) k++;
+    if (k == nsaid) {
+        if (nsaid < 64) { said[k].addr = t->addr; said[k].stride = t->stride; said[k].fmt = fmt; said[k].s = t->s; nsaid++; }
+        rt_log("GE: render target %08X, %dx%d (stride %d, format %d), drawn at %dx%d", t->addr, t->w, t->h, t->stride, fmt, t->w * t->s, t->h * t->s);
+    }
     return t;
 }
 
@@ -735,6 +778,7 @@ typedef struct {
     float r, g, b, a;        /* 0..255 */
     float fog;               /* 1 = no fog */
     float vz;                /* view-space z, for fog */
+    float px, py, pw;        /* TAA: the place in the last picture (clip space, then the screen); pw 0: not known */
 } Vtx;
 
 static int sz_of(int fmt, const int *t) { return t[fmt]; }
@@ -952,6 +996,14 @@ static void read_vertex(const VFmt *f, u32 addr, Vtx *o, float *raw_pos_out)
 static int to_screen(Vtx *v, int s)
 {
     if (v->w <= 0) return 0;
+    if (g_taa) {
+        if (v->pw > 0) {
+            float ip = 1.0f / v->pw;
+            v->px = (v->px * ip * f24(cmd[0x42]) + f24(cmd[0x45]) - (float)(cmd[0x4C] & 0xFFFF) / 16.0f) * s;
+            v->py = (v->py * ip * f24(cmd[0x43]) + f24(cmd[0x46]) - (float)(cmd[0x4D] & 0xFFFF) / 16.0f) * s;
+            v->pw = ip;
+        } else v->pw = 0;
+    }
     float iw = 1.0f / v->w;
     float sx = v->x * iw * f24(cmd[0x42]) + f24(cmd[0x45]);
     float sy = v->y * iw * f24(cmd[0x43]) + f24(cmd[0x46]);
@@ -1321,6 +1373,16 @@ static void ge_flush_r(int why) { if (g_njobs) g_flush_why[why]++; ge_flush(); }
 static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int through)
 {
     if (g_gd) {
+        if (g_taa && !R.clear && !g_scene_done) {
+            int flat = through || g_flat3d;
+            /* the scene is finished when something flat comes after the 3D. This game's glow and shimmer are flat too, but
+               they are pictures from video memory, and more 3D follows them. */
+            if (g_scene && flat && R.t->gd == g_scene && !(R.tex_on && (R.tex_rt || R.tex_vram))) {
+                gd_submit();
+                if (g_scene_tris >= 200) taa_resolve(); else fsr_leave(g_scene);
+            } else if (g_fsr && !flat && !g_small_on && taa_scene(&R)) { gd_submit(); fsr_scene_begin(R.t->gd); }
+        }
+        if (g_taa && !through && !g_flat3d && g_scene_done) g_taa_after++;
         if (g_state_dirty) {
             /* A primitive whose state equals the waiting batch's joins it instead of being its
                own Direct3D draw: WARP does most of its work inside each draw call, on this
@@ -1546,6 +1608,84 @@ static void setup_raster(void)
     g_state_dirty = 1;
 }
 
+/* TAA: where was each point in the last picture? A thing's own points are the same bytes in every picture, only the
+   matrices change: so a drawing is found again by its size and a few of its bytes, or else by its size and texture (figures
+   the game bends itself), and of several like it, the one that stood nearest. */
+typedef struct { u64 key[2]; int v0, n; float at[3]; int next[2]; } Moved;
+typedef struct { Moved *m; int nm, cm; float (*v)[3]; int nv, cv; int head[2][4096]; } MovedPic;
+static MovedPic g_mvp[2]; static int g_mv_now;
+static u64 g_mv_n, g_mv_hit;
+static void taa_match(const VFmt *f, Vtx *vb, int count, int stride, u32 va, int type, u32 vt)
+{
+    MovedPic *now = &g_mvp[g_mv_now], *was = &g_mvp[g_mv_now ^ 1];
+    if (now->nm == now->cm) { int c = now->cm ? now->cm * 2 : 1024; void *q = realloc(now->m, c * sizeof *now->m); if (!q) return; now->m = q; now->cm = c; }
+    if (now->nv + count > now->cv) { int c = (now->nv + count) * 2; void *q = realloc(now->v, c * sizeof *now->v); if (!q) return; now->v = q; now->cv = c; }
+    u64 k = ((u64)count << 32 | vt) * 0x9E3779B97F4A7C15ull ^ (u64)type, h = k, w;
+    int all = count * stride;                       /* (with indices: from the first point on) */
+    for (int i = 0; i < 12 && all >= 8; i++) { memcpy(&w, PTR(va + (u32)((u64)(all - 8) * i / 11)), 8); h = (h ^ w) * 0x9E3779B97F4A7C15ull; h ^= h >> 31; }
+    k = (k ^ (cmd[0xA0] & 0xFFFFFF)) * 0xBF58476D1CE4E5B9ull; k ^= k >> 29;
+    Moved *m = &now->m[now->nm];
+    m->key[0] = h; m->key[1] = k; m->v0 = now->nv; m->n = count;
+    memcpy(m->at, worldm + 9, sizeof m->at);
+    for (int i = 0; i < count; i++) { float *o = now->v[now->nv++]; o[0] = vb[i].x; o[1] = vb[i].y; o[2] = vb[i].w; }
+    const Moved *best = NULL;
+    for (int j = 0; j < 2 && !best; j++) {
+        float far_ = 1e30f;
+        for (int i = was->head[j][m->key[j] & 4095] - 1, tries = 0; i >= 0 && tries < 64; i = was->m[i].next[j] - 1, tries++) {
+            const Moved *o = &was->m[i];
+            if (o->key[j] != m->key[j] || o->n != count) continue;
+            float d = 0;
+            for (int a = 0; a < 3; a++) d += (o->at[a] - m->at[a]) * (o->at[a] - m->at[a]);
+            if (d < far_) { far_ = d; best = o; }
+        }
+    }
+    g_mv_n++; g_mv_hit += best != NULL;
+    for (int i = 0; i < count; i++) {
+        const float *o = best ? was->v[best->v0 + i] : now->v[m->v0 + i];
+        vb[i].px = o[0]; vb[i].py = o[1]; vb[i].pw = o[2];
+    }
+    now->nm++;
+    for (int j = 0; j < 2; j++) { int *hd = &now->head[j][m->key[j] & 4095]; m->next[j] = *hd; *hd = now->nm; }
+}
+/* The game finished a picture. */
+void ge_taa_flip(void)
+{
+    static u64 at; static u32 pics;
+    if (!g_taa || !gd_my_thread() || !g_scene) return;
+    gd_submit();
+    if (g_fsr ? g_small_on : g_scene_tris >= 200) taa_resolve(); else if (!g_scene_done) g_hist_ok = 0;
+    g_scene = NULL; g_scene_tris = g_scene_done = 0; g_vel_clear = 1;
+    g_mv_now ^= 1;
+    g_mvp[g_mv_now].nm = g_mvp[g_mv_now].nv = 0;
+    memset(g_mvp[g_mv_now].head, 0, sizeof g_mvp[0].head);
+    static const float hx[8] = {0, -0.25f, 0.25f, -0.375f, 0.125f, -0.125f, 0.375f, -0.4375f};      /* the Halton row, bases 2 and 3 */
+    static const float hy[8] = {-0.1667f, 0.1667f, -0.3889f, -0.0556f, 0.2778f, -0.2778f, 0.0556f, 0.3889f};
+    g_taa_turn++; g_jx = hx[g_taa_turn & 7]; g_jy = hy[g_taa_turn & 7];
+    if (g_fsr) fsr.jitter(g_taa_turn, &g_jx, &g_jy);
+    pics++;
+    if (now_us() - at > 10000000) {
+        if (at) rt_log("%s: %u pictures (%llu smoothed, %llu enlarged plainly), %.1f%% of the 3D things found again, %llu triangles a picture after the flat ones began; it sees %.3g to %.3g", g_fsr ? "FSR 3" : "TAA", pics,
+                       (unsigned long long)g_taa_pics, (unsigned long long)g_fsr_plain,
+                       g_mv_n ? 100.0 * (double)g_mv_hit / (double)g_mv_n : 0, (unsigned long long)(g_taa_after / (pics ? pics : 1)), g_cam.znear, g_cam.zfar);
+        g_taa_pics = g_fsr_plain = 0;
+        at = now_us(); pics = 0; g_mv_n = g_mv_hit = g_taa_after = 0;
+    }
+}
+
+/* The scene's camera, for FSR 3: how far away is what has a certain depth, and how much does it see. */
+static void taa_camera(void)
+{
+    float s = projm[11], b = projm[14], zs = f24(cmd[0x44]), a = s ? projm[10] / s : 0;
+    if (!s || projm[3] || projm[7] || projm[15] || !b || !zs || !projm[5] || !taa_scene(&R)) return;
+    float n = b / (-1 - a), f = b / (1 - a);         /* the distances at the two ends of the depth range */
+    if (n < 0 || !(n < 1e30f)) n = 1e30f;
+    if (f < 0 || !(f < 1e30f)) f = 1e30f;
+    g_cam.a = a; g_cam.b = b; g_cam.s = zs; g_cam.c = f24(cmd[0x47]);
+    g_cam.znear = n < f ? n : f; g_cam.zfar = n < f ? f : n;
+    if (g_cam.znear >= 1e30f) g_cam.znear = 1;
+    if (g_cam.zfar > g_cam.znear * 100000) g_cam.zfar = g_cam.znear * 100000;
+    g_cam.fov = 2 * atanf(1 / fabsf(projm[5]));
+}
 static void do_prim(u32 data)
 {
     g_perf_prims++;
@@ -1573,6 +1713,12 @@ static void do_prim(u32 data)
         read_vertex(&f, vaddr + idx * (u32)stride, &vb[i], NULL);
     }
     g_perf_vtx_us += now_us() - tv0;
+    if (g_taa) {
+        g_flat3d = !through && !projm[3] && !projm[7] && !projm[11];
+        if (!through && !g_flat3d && !R.clear && R.zwrite && R.ztest_on) taa_camera();
+        if (!through && !R.clear) taa_match(&f, vb, count, stride, vaddr, type, vt);
+        else for (int i = 0; i < count; i++) vb[i].pw = 0;
+    }
     if (g_ge_dump && g_frame >= (u64)g_ge_dump && g_frame < (u64)g_ge_dump + g_ge_dump_len) {   /* --gedump FRAME: log draws of 4 frames */
         rt_log("prim type %d n %d vt %06X through %d tex %d %dx%d fmt %d clear %d | fb %08X/%d/%d tex %08X/%d blend %d %X | vp %.1f %.1f c %.1f %.1f off %.2f %.2f",
                type, count, vt, through, R.tex_on, R.tex_w, R.tex_h, cmd[0xC3] & 15, R.clear,

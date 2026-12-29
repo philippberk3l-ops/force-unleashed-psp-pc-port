@@ -66,7 +66,7 @@ RUNTIME_FLAGS = CFLAGS[:-1] + [f'-DPORT_VERSION="{VERSION}"', "-Wall", "-Wno-unu
 AT3 = os.path.join(RUNTIME, "at3")
 CXXFLAGS = ["-target", "x86_64-windows-gnu", MARCH, "-O2", "-fno-exceptions", "-fno-rtti",
             "-I", AT3, "-I", os.path.join(AT3, "shim"), "-w"]
-LIBS = ["-lwinmm", "-lgdi32", "-luser32", "-ld3d11", "-ld3dcompiler_47", "-ldxguid", "-lmfplat", "-lmfuuid", "-lole32"]
+LIBS = ["-lwinmm", "-lgdi32", "-luser32", "-ld3d11", "-ldxgi", "-ld3dcompiler_47", "-ldxguid", "-lmfplat", "-lmfuuid", "-lole32"]
 
 
 def find_iso():
@@ -135,7 +135,43 @@ def bar(done, total, t0):
     sys.stdout.flush()
 
 
+def setting(name, key, default=""):
+    """a value from one of the game's small text files (key None: its first word)"""
+    try:
+        with open(os.path.join(GAME, name), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return default
+    if key is None:
+        return (text.split() or [default])[0]
+    return next((ln.split("=", 1)[1].strip() for ln in text.splitlines() if ln.startswith(key + "=")), default)
+
+
+def fsr3():
+    """With upscale=fsr3 and a graphics card: AMD's FSR 3 is built from its source, once (tools/make_fsr3.py). If that
+    fails, the game plays with TAA instead."""
+    if os.environ.get("NATIVE_UPSCALE", setting("native_settings.txt", "upscale"))[:4] != "fsr3":
+        return
+    if (os.environ.get("NATIVE_GPU") or setting("native_gpu.txt", None, "off")) == "off":
+        return
+    try:
+        sys.path.insert(0, os.path.join(HERE, "tools"))
+        import make_fsr3
+        if not all(make_fsr3.ready(GAME, "d3d11")):
+            make_fsr3.make(GAME, "d3d11", [find_zig()], game=EXE, creationflags=BELOW_NORMAL)
+    except (Exception, SystemExit) as e:
+        print(f"FSR 3 could not be made, the game plays without upscaling: {e}")
+
+
 def build(clean=False):
+    """The game, and what the settings ask for beside it. Returns True when the game is up to date."""
+    if not build_game(clean):
+        return False
+    fsr3()
+    return True
+
+
+def build_game(clean=False):
     """Translate, compile what changed, link. Returns True when ForceUnleashedNative.exe is up to date."""
     iso = find_iso()
     if clean:

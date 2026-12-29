@@ -16,8 +16,9 @@ import tempfile
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-INSIDE = ["psp2c.py", "build.py", "VERSION.txt", "README.txt", "CHANGELOG.txt", "tools/upscale_textures.py"]   # plus runtime/*
-BESIDE = ["README.txt", "CHANGELOG.txt", "VERSION.txt"]
+INSIDE = ["psp2c.py", "build.py", "VERSION.txt", "README.txt", "CHANGELOG.txt", "tools/upscale_textures.py",
+          "tools/make_fsr3.py", "tools/fsr3.cpp", "tools/fsr3-1.1.4-source.tar.xz", "FIDELITYFX_LICENSE.txt"]   # plus runtime/*
+BESIDE = ["README.txt", "CHANGELOG.txt", "VERSION.txt", "FIDELITYFX_LICENSE.txt"]
 
 
 def sha256(path):

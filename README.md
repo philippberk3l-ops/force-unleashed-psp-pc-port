@@ -40,7 +40,8 @@ The first start builds the game on your PC, which takes a few minutes. After tha
 
 ## What you get
 
-- **A sharper picture.** Up to 4 times the PSP's resolution, 16:9 widescreen, smooth textures and full screen.
+- **A sharper picture.** Up to 8 times the PSP's resolution with a graphics card (4 times with the processor), smoothed edges (also TAA and FSR 3 upscaling), 16:9 widescreen, smooth textures and full screen.
+- **Your graphics card, if you like.** The processor draws until you choose Intel, NVIDIA or AMD on the start menu's Graphics page. If the game or the PC stops while a card draws, the processor takes over again at the next start.
 - **Controllers.** Xbox controllers, and DualSense and DualShock 4 by USB or Bluetooth, without Steam.
 - **Unlock everything.** One switch unlocks every character, arena, mission, costume, hilt, crystal and Force power, and lets you start any story level.
 - **Shorter waiting.** The logo movies are skipped and loading screens are shorter. You can turn both off.
@@ -61,7 +62,7 @@ The first start builds the game on your PC, which takes a few minutes. After tha
 | Start | Enter or Esc | Start | Options |
 | Select | Backspace or Tab | Back | Create / Share |
 
-**F11** or **Alt+Enter** switches full screen. **F12** saves a bug report.
+**F3** shows the frames per second. **F11** or **Alt+Enter** switches full screen. **F12** saves a bug report.
 
 ## Something not working?
 
@@ -69,7 +70,7 @@ The first start builds the game on your PC, which takes a few minutes. After tha
 
 **Something looks wrong.** Press **F12** right there. It saves a screenshot and a list of what was drawn in `bug_reports`.
 
-**It's slow.** The processor draws the picture, so choose a smaller picture size in the start menu. HD textures cost speed too.
+**It's slow.** Choose your graphics card on the start menu's Graphics page, or a smaller picture size. TAA and FSR 3 cost speed. HD textures cost speed too.
 
 **Windows warns about an unknown program.** The exe isn't signed. All of its code is in this repository, it never connects to the internet, and [SECURITY.md](SECURITY.md) shows how to check it.
 
@@ -125,7 +126,7 @@ The pack is made from your own ISO: keep it to yourself, and don't share it or a
 
 This is a static recompilation, not an emulator. `psp2c.py` reads the game's own program, `PSP_GAME/SYSDIR/BOOT.BIN` (the unencrypted copy of `EBOOT.BIN` on the disc),, straight out of **your** ISO and translates its MIPS (Allegrex) code into C, one C function per game function. The `runtime/` folder is the C code that stands in for the PSP: its system calls (threads, files, memory), the screen, the controls, the sound, the movies and the GE graphics chip. The Zig C compiler turns all of that into a Windows program on your PC.
 
-The picture is drawn with Direct3D 11 on the processor (WARP), not on the graphics card.
+The picture is drawn with Direct3D 11: on the processor (WARP), or on the graphics card you choose on the start menu's Graphics page (`native_gpu.txt`). With a card, Vulkan can draw instead (Graphics page, or `api=vulkan` in `native_settings.txt`; `runtime/ge_vk.inc`). It is new: tested on one Intel chip and one NVIDIA card, not on AMD, and it has no TAA or FSR 3 yet. If it can't start, Direct3D 11 draws and `native_log.txt` says why.
 
 When the game reaches code that wasn't translated yet, the program saves the address (`native_learned.txt`) and closes. The launcher translates that too, builds again and starts the game again. So the port keeps learning the game as you play it.
 
@@ -160,8 +161,11 @@ Processors without AVX2 get a build for any 64-bit processor automatically. `bui
 
 ## Credits
 
+- **[Wastelander121](https://github.com/Wastelander121/tfu2-wii-pc-port)**: the smoothed edges, the sharper textures at a slant (anisotropic filtering), the frame rate display, TAA, FSR 3 upscaling and the Vulkan renderer follow their work on [The Force Unleashed II port](https://github.com/philippberk3l-ops/tfu2-wii-pc-port), where they built the anti-aliasing, the Vulkan renderer, faster drawing and many of the launcher's settings. The code here is written anew for the PSP games. Thank you!
 - **[xbenjames](https://github.com/xbenjames/SWBF3-PC)**: the launcher's look, the release layout and the version numbers follow their Star Wars Battlefront III PC port. No code from it is used.
 - **The PPSSPP emulator project**: the documentation of the PSP hardware and its system calls, and the ATRAC3plus sound decoder in `runtime/at3`, which comes from FFmpeg (LGPL 2.1, licence included).
+- **The Khronos Group**: the part of the Vulkan headers in `runtime/vk_min.h` (Apache 2.0, `runtime/VULKAN_LICENSE.txt`).
+- **[AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)** by AMD, MIT licence ([FIDELITYFX_LICENSE.txt](FIDELITYFX_LICENSE.txt)): the FSR 3 upscaler. The part of its source that is used is in `tools` and in the release exe, unchanged; your PC builds it if you choose FSR 3.
 - **Zig** (the C compiler that builds the game on your PC; the release exe carries it, MIT licence) and **PyInstaller** (which packs the launcher into an exe).
 
 ## Legal

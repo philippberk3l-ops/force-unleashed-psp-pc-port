@@ -1,5 +1,20 @@
 Force Unleashed PC - changes
 
+0.3.0 (29 December 2026)
+- The graphics card can draw the game: Intel, NVIDIA or AMD, chosen on the start menu's new Graphics page. The
+  processor still draws until you choose one, and takes over again if the game or the PC stops while a card draws.
+- With a card: 6 and 8 times the PSP's picture size, and sharper textures at a slant (anisotropic filtering).
+- Smoothed edges, and pictures bigger than the window are averaged down instead of flickering.
+- Very smooth edges (TAA), also in motion, with a card and Direct3D 11.
+- FSR 3 upscaling, with a card and Direct3D 11: the 3D is drawn smaller and AMD's FSR 3 makes the full picture of
+  it. The first start with it builds it from AMD's source on your PC, once; nothing is downloaded.
+- Vulkan as a second way to draw with a card. Direct3D 11 stays the default and takes over if Vulkan can't start.
+  TAA and FSR 3 are not there with Vulkan yet.
+- F3 shows the frames per second.
+- The log names the card, its driver and how evenly the pictures come ("frame times").
+- Thanks to Wastelander121: the smoothed edges, TAA, FSR 3, Vulkan, the filtering and the frame rate display follow
+  their work on The Force Unleashed II port.
+
 0.2.3 (29 December 2026)
 - The game no longer runs too fast. It waits for the next picture by reading the clock over and over, and every
   reading pushed our clock a little ahead: the menus ran at double speed. After them the clock was so far ahead that

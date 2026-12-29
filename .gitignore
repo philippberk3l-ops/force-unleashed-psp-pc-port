@@ -26,3 +26,4 @@ PSP_GAME/
 *.o
 native_*.txt
 native_*.bin
+native_*.dll

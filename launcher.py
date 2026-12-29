@@ -15,7 +15,7 @@ import shutil
 import sys
 # build.py and psp2c.py are loaded from the update folder at run time, so the packed exe has to carry
 # everything they import (and anything a newer translator may import):
-import argparse, bisect, collections, concurrent.futures, glob, hashlib, json, lzma, re, struct, subprocess, time, zipfile, zlib  # noqa: F401
+import argparse, bisect, collections, concurrent.futures, glob, hashlib, json, lzma, re, struct, subprocess, tarfile, tempfile, time, zipfile, zlib  # noqa: F401
 
 PREFIX, EXE, NAME = "ForceUnleashedPC", "ForceUnleashedNative.exe", "Star Wars: The Force Unleashed"
 
