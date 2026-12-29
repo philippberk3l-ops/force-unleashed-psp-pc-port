@@ -34,7 +34,7 @@ void settings_load(void)
         if (f) {
             fputs("# Force Unleashed PC settings. Change a value, save, start the game again.\n"
                   "# scale: inner picture size, 1 = PSP (480x272), 2 = 960x544, 3 = 1440x816, 4 = 1920x1088, up to 8 on a graphics card\n"
-                  "# edges: 1 = smoothed edges\n"
+                  "# edges: 1 = smoothed edges, 2 = TAA, very smooth (only on a graphics card)\n"
                   "# aniso: sharper textures at a slant, 1 to 16 (only on a graphics card)\n"
                   "scale=2\n"
                   "# widescreen: 1 = fill a 16:9 screen\nwidescreen=0\n"
@@ -62,7 +62,7 @@ void settings_load(void)
         if (!strcmp(line, "scale")) g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n;
         else if (!strcmp(line, "aniso")) g_set.aniso = n < 1 ? 1 : n > 16 ? 16 : n;
         else if (!strcmp(line, "fps")) g_set.fps = n != 0;
-        else if (!strcmp(line, "edges")) g_set.edges = n != 0;
+        else if (!strcmp(line, "edges")) g_set.edges = n < 0 || n > 2 ? 0 : n;
         else if (!strcmp(line, "widescreen")) g_set.widescreen = n;
         else if (!strcmp(line, "smooth")) g_set.smooth = n;
         else if (!strcmp(line, "fullscreen")) g_set.fullscreen = n;
@@ -139,6 +139,7 @@ u32 disp_SetMode(CPU *c) { return 0; }
 u32 disp_SetFrameBuf(CPU *c)
 {
     g_perf_flips++;
+    { extern void ge_taa_flip(void); ge_taa_flip(); }
     blur_flip();
     if (loading_flip()) return 0;           /* nothing new in that buffer: keep the last picture up */
     { extern int ge_dumping(void); if (ge_dumping()) rt_log("flip -> %08X stride %d format %d sync %d", A(0), A(1), A(2), A(3)); }

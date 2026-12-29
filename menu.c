@@ -33,7 +33,7 @@ static int has_avx2, built, update_waiting;
 enum { B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_NAV4, B_PLAY, B_LOG, B_FOLDER, B_CLEAN,
        B_SC1, B_SC2, B_SC3, B_SC4, B_SC6, B_SC8, B_WS0, B_WS1, B_SM1, B_SM0, B_WIN, B_FULL,
        B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_CK_UNLOCK, B_MIN, B_CLOSE,
-       B_CARD0, B_CARD1, B_CARD2, B_EDGE1, B_EDGE0, B_AN1, B_AN4, B_AN16, B_FPS1, B_FPS0, B_N };
+       B_CARD0, B_CARD1, B_CARD2, B_EDGE1, B_EDGE0, B_EDGE2, B_AN1, B_AN4, B_AN16, B_FPS1, B_FPS0, B_N };
 /* left, top, width, height at 96 dpi; and the page each one is on (-1: all) */
 static const struct { int x, y, w, h, page; } box[B_N] = {
     {22, 140, 196, 40, -1}, {22, 186, 196, 40, -1}, {22, 232, 196, 40, -1}, {22, 278, 196, 40, -1}, {22, 324, 196, 40, -1},
@@ -47,7 +47,7 @@ static const struct { int x, y, w, h, page; } box[B_N] = {
     {MX, 236, 120, 22, 0}, {MX + 130, 236, 110, 22, 0}, {MX + 250, 236, 150, 22, 0}, {MX + 410, 236, 170, 22, 0},
     {W0 - 92, 6, 40, 32, -1}, {W0 - 48, 6, 40, 32, -1},
     {MX, 178, 200, 38, 1}, {MX + 210, 178, 200, 38, 1}, {MX + 420, 178, 200, 38, 1},                              /* drawn by */
-    {MX, 346, 200, 38, 1}, {MX + 210, 346, 200, 38, 1},                                                             /* edges */
+    {MX, 346, 200, 38, 1}, {MX + 210, 346, 200, 38, 1}, {MX + 420, 346, 200, 38, 1},                                                             /* edges */
     {MX, 430, 130, 38, 1}, {MX + 140, 430, 130, 38, 1}, {MX + 280, 430, 130, 38, 1},                               /* textures at a slant */
     {MX, 514, 130, 38, 1}, {MX + 140, 514, 130, 38, 1},
 };
@@ -150,7 +150,8 @@ static void load_settings(void)
     if (!read_text(L"native_settings.txt", b, sizeof b)) strcpy(b, defaults);
     scale_sel = get_setting(b, "scale", 2);
     if (scale_sel < 1 || scale_sel > 8) scale_sel = 2;
-    edge_sel = get_setting(b, "edges", 0) != 0;
+    edge_sel = get_setting(b, "edges", 0);
+    if (edge_sel < 0 || edge_sel > 2) edge_sel = 0;
     aniso_sel = get_setting(b, "aniso", 16);
     fps_sel = get_setting(b, "fps", 0) != 0;
     wide_sel = get_setting(b, "widescreen", 0) != 0;
@@ -446,7 +447,7 @@ static void click(int b)
             L"If the game or the PC ever stops while the card draws, the processor draws again at the next start.\n\nUse the card?", TITLE, MB_YESNO | MB_ICONQUESTION) != IDYES) break;
         set_card(b - B_CARD0);
         break;
-    case B_EDGE1: case B_EDGE0: edge_sel = b == B_EDGE1; set_setting("edges", edge_sel); break;
+    case B_EDGE1: case B_EDGE0: case B_EDGE2: edge_sel = b == B_EDGE2 ? 2 : b == B_EDGE1; set_setting("edges", edge_sel); break;
     case B_AN1: case B_AN4: case B_AN16: aniso_sel = b == B_AN1 ? 1 : b == B_AN4 ? 4 : 16; set_setting("aniso", aniso_sel); break;
     case B_FPS1: case B_FPS0: fps_sel = b == B_FPS1; set_setting("fps", fps_sel); break;
     case B_WS0: case B_WS1: wide_sel = b == B_WS1; set_setting("widescreen", wide_sel); break;
@@ -589,8 +590,9 @@ static void page_graphics(HDC dc)
     choice(dc, B_CARD2, L"NVIDIA / AMD", card_sel == 2);
     label(dc, 238, L"PICTURE SIZE   \x2013   bigger is sharper, but slower   (6\x00D7 and 8\x00D7: only with a graphics card)");
     for (int i = 0; i < 6; i++) choice(dc, B_SC1 + i, size[i], scale_sel == (i < 4 ? i + 1 : i == 4 ? 6 : 8));
-    label(dc, 322, L"EDGES");
-    choice(dc, B_EDGE1, L"Smoothed", edge_sel);
+    label(dc, 322, L"EDGES   \x2013   TAA: also in motion, only with a graphics card");
+    choice(dc, B_EDGE1, L"Smoothed", edge_sel == 1);
+    choice(dc, B_EDGE2, L"Very smooth (TAA)", edge_sel == 2);
     choice(dc, B_EDGE0, L"As drawn", !edge_sel);
     label(dc, 406, L"TEXTURES AT A SLANT   \x2013   sharper floors and walls, only with a graphics card");
     choice(dc, B_AN1, L"Off", aniso_sel < 4);

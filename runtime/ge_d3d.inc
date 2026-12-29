@@ -188,6 +188,7 @@ static ID3D11PixelShader *gd_shader(const GdConst *k)
 }
 
 #include "ge_card.inc"
+static void taa_start(void);
 static int gd_init(void)
 {
     HRESULT hr = card_device();                    /* the processor, unless a card was chosen (ge_card.inc) */
@@ -226,6 +227,7 @@ static int gd_init(void)
         s.MaxLOD = D3D11_FLOAT32_MAX;
         ID3D11Device_CreateSamplerState(g_dev, &s, &g_samp[i]);
     }
+    taa_start();
     g_gd_thread = GetCurrentThreadId();
     { void prof_start(void); prof_start(); }
     return 1;
@@ -425,6 +427,8 @@ static int g_ngb;
 static Raster g_gb_state;                 /* the state the batched vertices are drawn with */
 static GdTex *g_gb_tex;
 
+static int g_gb_moves;                    /* the batch has 3D things with a last place (TAA) */
+#include "ge_taa.inc"
 extern u64 g_gd_zout;
 static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, const Vtx *colsrc)
 {
@@ -448,6 +452,15 @@ static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, con
     o->v = through && Q->uv_h ? v->v / Q->uv_h : v->v;
     o->fog = v->fog;
     o->pad = 0;
+    if (!g_taa) return;
+    float *l = g_gm[o - g_gb];
+    if (!through && v->pw > 0) {
+        float pw = 1.0f / v->pw;
+        l[0] = (v->px / W * 2 - 1) * pw; l[1] = (1 - v->py / H * 2) * pw; l[2] = pw;
+        g_gb_moves = 1;
+    } else { l[0] = o->x; l[1] = o->y; l[2] = w; }
+    l[3] = 0;
+    if (!through && taa_scene(Q)) { o->x += 2 * g_jx / W * w; o->y -= 2 * g_jy / H * w; }
 }
 
 static void gd_submit(void);
@@ -665,6 +678,7 @@ static void gd_submit_(void)
     if (k.m3[0]) si &= ~1;                    /* indices can't be blended: read single pixels */
     ID3D11DeviceContext_PSSetSamplers(g_ctx, 0, 1, &g_samp[si]);
     ID3D11DeviceContext_Draw(g_ctx, (UINT)n, first);
+    if (g_taa) { taa_motion(Q, g, first, (UINT)n); g_gb_moves = 0; }
     g_gd_batches++;
     gd_mark_dirty(g, &sc, g_gb, n);
     t->gpu_dirty = 1;
@@ -798,7 +812,7 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     int s = t->s;
     float vis_w = (float)((t->w >= 480 ? 480 : t->w) * s), vis_h = (float)((t->h >= 272 ? 272 : t->h) * s);
     float cbuf[12] = {-(float)dw / cw, (float)dh / ch, 2.0f * dw / cw, 2.0f * dh / ch, vis_w / g->W, vis_h / g->H, 0, 0,
-                      1.0f / g->W, 1.0f / g->H, vis_h / dh > 1 ? vis_h / dh : 1, (float)g_set.edges};
+                      1.0f / g->W, 1.0f / g->H, vis_h / dh > 1 ? vis_h / dh : 1, g_set.edges && !g_taa ? 1.0f : 0.0f};
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb_blit, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
         memcpy(m.pData, cbuf, sizeof cbuf);
