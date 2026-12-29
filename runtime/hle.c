@@ -24,6 +24,7 @@ static const char *loader_save(void) { return NULL; }
 
 /* ------------------------------------------------------------------ settings */
 
+static int quality_of(const char *v) { return !strncmp(v, "quality", 7) ? 1 : !strncmp(v, "balanced", 8) ? 2 : !strncmp(v, "performance", 11) ? 3 : 0; }
 void settings_load(void)
 {
     char p[MAX_PATH], line[512];
@@ -35,6 +36,8 @@ void settings_load(void)
             fputs("# Force Unleashed PC settings. Change a value, save, start the game again.\n"
                   "# scale: inner picture size, 1 = PSP (480x272), 2 = 960x544, 3 = 1440x816, 4 = 1920x1088, up to 8 on a graphics card\n"
                   "# edges: 1 = smoothed edges, 2 = TAA, very smooth (only on a graphics card)\n"
+                  "# upscale: off, or fsr3 = the 3D is drawn smaller and AMD's FSR 3 makes the full picture (only on a graphics card)\n"
+                  "# quality: how much smaller for fsr3: native, quality, balanced or performance\n"
                   "# aniso: sharper textures at a slant, 1 to 16 (only on a graphics card)\n"
                   "# api: vulkan = draw with Vulkan instead of Direct3D 11 (only with a graphics card)\napi=d3d11\n"
                   "scale=2\n"
@@ -64,6 +67,8 @@ void settings_load(void)
         else if (!strcmp(line, "api")) g_set.api = !strncmp(v, "vulkan", 6) || n == 1;
         else if (!strcmp(line, "aniso")) g_set.aniso = n < 1 ? 1 : n > 16 ? 16 : n;
         else if (!strcmp(line, "fps")) g_set.fps = n != 0;
+        else if (!strcmp(line, "upscale")) g_set.upscale = !strncmp(v, "fsr3", 4);
+        else if (!strcmp(line, "quality")) g_set.quality = quality_of(v);
         else if (!strcmp(line, "edges")) g_set.edges = n < 0 || n > 2 ? 0 : n;
         else if (!strcmp(line, "widescreen")) g_set.widescreen = n;
         else if (!strcmp(line, "smooth")) g_set.smooth = n;
@@ -82,6 +87,8 @@ void settings_load(void)
     fclose(f);
     if (getenv("NATIVE_FAST_LOADING")) g_set.fast_loading = atoi(getenv("NATIVE_FAST_LOADING"));   /* test runs */
     if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n; }   /* test runs */
+    if (getenv("NATIVE_EDGES")) g_set.edges = atoi(getenv("NATIVE_EDGES"));
+    if (getenv("NATIVE_UPSCALE")) { const char *u = getenv("NATIVE_UPSCALE"), *q = strchr(u, ':'); g_set.upscale = !strncmp(u, "fsr3", 4); g_set.quality = q ? quality_of(q + 1) : 0; }   /* fsr3:quality */
 }
 
 /* ------------------------------------------------------------------ display */
@@ -140,7 +147,7 @@ static void blur_flip(void)
 u32 disp_SetMode(CPU *c) { return 0; }
 u32 disp_SetFrameBuf(CPU *c)
 {
-    g_perf_flips++;
+    g_perf_flips++; { void perf_frame(void); perf_frame(); }
     { extern void ge_taa_flip(void); ge_taa_flip(); }
     blur_flip();
     if (loading_flip()) return 0;           /* nothing new in that buffer: keep the last picture up */

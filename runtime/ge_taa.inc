@@ -17,6 +17,8 @@ static float g_gm[GD_BATCH][4];                    /* the waiting batch's last p
 static GdTarget *g_scene; static int g_scene_tris, g_scene_done; static u32 g_taa_turn;
 static float g_jx, g_jy;                           /* this picture's way aside, in pixels */
 static u64 g_taa_pics, g_taa_after;
+static struct { float a, b, s, c, znear, zfar, fov; } g_cam = {0, 1, 1, 0, 1, 1000, 1};   /* the scene's camera: depth to distance (ge.c, taa_camera) */
+static void fsr_start(void); static void fsr_resolve(GdTarget *g);
 
 static const char *g_taa_hlsl =
 "cbuffer B : register(b0) { float4 rect; float4 uvr; float4 px; };\n"
@@ -59,7 +61,8 @@ static void *taa_shader(const char *entry, const char *model)
 }
 static void taa_start(void)
 {
-    if (!g_card || g_set.edges != 2) return;
+    fsr_start();
+    if (!g_card || (!g_fsr && g_set.edges != 2)) return;
     ID3DBlob *v = taa_shader("vs_mv", "vs_4_0"), *p = taa_shader("ps_mv", "ps_4_0"), *t = taa_shader("ps_taa", "ps_4_0");
     if (!v || !p || !t) return;
     ID3D11Device_CreateVertexShader(g_dev, ID3D10Blob_GetBufferPointer(v), ID3D10Blob_GetBufferSize(v), NULL, &g_vs_mv);
@@ -71,7 +74,8 @@ static void taa_start(void)
     D3D11_BUFFER_DESC bd = {GD_VB_BYTES / sizeof(GdVert) * 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
     ID3D11Device_CreateBuffer(g_dev, &bd, NULL, &g_mb);
     g_taa = g_vs_mv && g_ps_mv && g_ps_taa && g_il_mv && g_mb;
-    rt_log("GE: TAA %s", g_taa ? "on" : "could not be started");
+    if (g_fsr && !g_taa) { g_fsr = 0; rt_log("GE: no FSR 3 either"); }
+    if (!g_fsr) rt_log("GE: TAA %s", g_taa ? "on" : "could not be started");
 }
 static int taa_pictures(GdTarget *g)                /* the pictures it needs, as big as the game's */
 {
@@ -79,7 +83,7 @@ static int taa_pictures(GdTarget *g)                /* the pictures it needs, as
     for (int i = 0; i < 2; i++) { GD_RELEASE(g_hist_v[i]); GD_RELEASE(g_hist_r[i]); GD_RELEASE(g_hist[i]); }
     GD_RELEASE(g_vel_v); GD_RELEASE(g_vel_r); GD_RELEASE(g_vel);
     D3D11_TEXTURE2D_DESC d = {(UINT)g->W, (UINT)g->H, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
-    for (int i = 0; i < 3; i++) {
+    for (int i = g_fsr ? 2 : 0; i < 3; i++) {       /* (FSR 3 keeps its own older pictures) */
         ID3D11Texture2D **t = i < 2 ? &g_hist[i] : &g_vel;
         if (i == 2) d.Format = DXGI_FORMAT_R16G16_FLOAT;
         if (FAILED(ID3D11Device_CreateTexture2D(g_dev, &d, NULL, t))) { g_taa = 0; rt_log("GE: no room for TAA"); return 0; }
@@ -97,6 +101,8 @@ static void taa_consts(float reset, int W, int H)
     memcpy(m.pData, c, sizeof c);
     ID3D11DeviceContext_Unmap(g_ctx, (ID3D11Resource *)g_cb_blit, 0);
 }
+/* A target goes away. */
+static void taa_gone(GdTarget *g) { fsr_leave(g); if (g == g_scene) { g_scene = NULL; g_scene_tris = 0; } }
 /* Is this drawing part of the 3D scene that is being smoothed? */
 static int taa_scene(const Raster *Q) { return g_taa && !g_scene_done && Q->t->gd && Q->t->w >= 480 && Q->t->h >= 272 && (!g_scene || g_scene == Q->t->gd); }
 
@@ -139,6 +145,7 @@ static void taa_resolve(void)
     g_scene_done = 1;
     if (!taa_pictures(g)) return;
     if (g_vel_clear) { float z[4] = {0}; ID3D11DeviceContext_ClearRenderTargetView(g_ctx, g_vel_r, z); g_vel_clear = 0; }
+    if (g_fsr) { fsr_resolve(g); return; }
     int to = g_hist_i ^ 1;
     ID3D11ShaderResourceView *none[3] = {NULL, NULL, NULL}, *in[3] = {g->color_srv, g_vel_v, g_hist_v[g_hist_i]};
     D3D11_VIEWPORT vp = {0, 0, (float)g->W, (float)g->H, 0, 1};
@@ -177,3 +184,5 @@ static void taa_resolve(void)
     g_hist_i = to; g_hist_ok = 1; gd_all_dirty(g);
     g_taa_pics++;
 }
+
+#include "ge_fsr.inc"

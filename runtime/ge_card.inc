@@ -8,6 +8,7 @@
 #include <io.h>
 
 static int g_card;                                  /* what draws: 0 the processor, 1 Intel, 2 NVIDIA or AMD */
+static char g_card_name[200] = "the processor (WARP)";
 static const char *card_word(int c) { return c == 2 ? "on" : c == 1 ? "intel" : "off"; }
 static void card_path(char *p, size_t n) { extern char g_exe_dir[]; snprintf(p, n, "%s\\native_gpu.txt", g_exe_dir); }
 static void card_write(const char *word)
@@ -48,26 +49,39 @@ void card_ended_well(void)                          /* the game ends in an order
 static HRESULT card_device(void)                    /* the device of the chosen chip, or WARP */
 {
     D3D_FEATURE_LEVEL fl;
+    static const D3D_FEATURE_LEVEL ask[4] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};   /* (11.1: only FSR 3 needs it) */
     int want = card_choice();
     if (want) {
         IDXGIFactory1 *fa = NULL; IDXGIAdapter1 *ad = NULL;
         HRESULT hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&fa);
+        UINT best = 0xFFFFFFFFu; SIZE_T most = 0;   /* two that fit (a small AMD chip beside a big card): the one with more memory of its own */
+        for (UINT i = 0; SUCCEEDED(hr) && IDXGIFactory1_EnumAdapters1(fa, i, &ad) == S_OK; i++) {
+            DXGI_ADAPTER_DESC1 d;
+            if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d))) {
+                rt_log("GE: graphics chip %u: %ls (%04X:%04X), %llu MB of its own%s", i, d.Description, d.VendorId, d.DeviceId, (unsigned long long)(d.DedicatedVideoMemory >> 20), d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE ? ", software" : "");
+                if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (want == 1 ? d.VendorId == 0x8086 : d.VendorId == 0x10DE || d.VendorId == 0x1002)
+                    && (best == 0xFFFFFFFFu || d.DedicatedVideoMemory > most)) { best = i; most = d.DedicatedVideoMemory; }
+            }
+            IDXGIAdapter1_Release(ad); ad = NULL;
+        }
         for (UINT i = 0; SUCCEEDED(hr) && !g_dev && IDXGIFactory1_EnumAdapters1(fa, i, &ad) == S_OK; i++) {
             DXGI_ADAPTER_DESC1 d;
-            if (SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
-                && (want == 1 ? d.VendorId == 0x8086 : d.VendorId == 0x10DE || d.VendorId == 0x1002)) {
+            if (i == best && SUCCEEDED(IDXGIAdapter1_GetDesc1(ad, &d))) {
                 if (!getenv("NATIVE_GPU")) card_write("drawing");      /* stays in the file if this run ends badly */
                 g_card = want;
-                hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, ask, 4,
                                        D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
                 if (FAILED(hr) || fl < D3D_FEATURE_LEVEL_10_0) {
                     if (g_ctx) { ID3D11DeviceContext_Release(g_ctx); g_ctx = NULL; }
                     if (g_dev) { ID3D11Device_Release(g_dev); g_dev = NULL; }
+                    rt_log("GE: %ls did not start (%08lX)", d.Description, (unsigned long)hr);
                     card_ended_well(); g_card = 0; hr = S_OK;
                 } else {
                     LARGE_INTEGER v = {{0}};
                     IDXGIAdapter1_CheckInterfaceSupport(ad, &IID_IDXGIDevice, &v);
-                    rt_log("GE: drawing with Direct3D 11 on %ls (driver %u.%u.%u.%u)", d.Description, HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart));
+                    snprintf(g_card_name, sizeof g_card_name, "%ls", d.Description);
+                    rt_log("GE: drawing with Direct3D 11 on %s, feature level %u.%u, driver %u.%u.%u.%u", g_card_name, fl >> 12, fl >> 8 & 15,
+                           HIWORD(v.HighPart), LOWORD(v.HighPart), HIWORD(v.LowPart), LOWORD(v.LowPart));
                 }
             }
             IDXGIAdapter1_Release(ad); ad = NULL;

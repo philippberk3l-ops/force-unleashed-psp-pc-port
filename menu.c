@@ -25,7 +25,7 @@ static HANDLE game;                       /* the started launcher, while it runs
 static int hover = -1;
 static int page;                          /* 0 play, 1 graphics, 2 settings, 3 updates, 4 controls */
 
-static int card_sel, card_failed, edge_sel, aniso_sel = 16, fps_sel, vulkan_sel;   /* card: 0 the processor, 1 Intel, 2 NVIDIA or AMD */
+static int card_sel, card_failed, edge_sel, up_sel, aniso_sel = 16, fps_sel, vulkan_sel;   /* card: 0 the processor, 1 Intel, 2 NVIDIA or AMD */
 static int scale_sel = 2, wide_sel, smooth_sel = 1, full_sel, unlock_sel, lang_sel = 1;
 static wchar_t last_when[64], last_why[200], cpu_name[128], built_when[64], iso_name[260];
 static int has_avx2, built, update_waiting;
@@ -33,7 +33,8 @@ static int has_avx2, built, update_waiting;
 enum { B_NAV0, B_NAV1, B_NAV2, B_NAV3, B_NAV4, B_PLAY, B_LOG, B_FOLDER, B_CLEAN,
        B_SC1, B_SC2, B_SC3, B_SC4, B_SC6, B_SC8, B_WS0, B_WS1, B_SM1, B_SM0, B_WIN, B_FULL,
        B_L1, B_L2, B_L3, B_L4, B_L5, B_CK_FULL, B_CK_WIDE, B_CK_SMOOTH, B_CK_UNLOCK, B_MIN, B_CLOSE,
-       B_CARD0, B_CARD1, B_CARD2, B_EDGE1, B_EDGE0, B_EDGE2, B_AN1, B_AN4, B_AN16, B_FPS1, B_FPS0, B_API0, B_API1, B_N };
+       B_CARD0, B_CARD1, B_CARD2, B_EDGE1, B_EDGE0, B_EDGE2, B_AN1, B_AN4, B_AN16, B_FPS1, B_FPS0,
+       B_UP0, B_UP1, B_UP2, B_UP3, B_UP4, B_API0, B_API1, B_N };
 /* left, top, width, height at 96 dpi; and the page each one is on (-1: all) */
 static const struct { int x, y, w, h, page; } box[B_N] = {
     {22, 140, 196, 40, -1}, {22, 186, 196, 40, -1}, {22, 232, 196, 40, -1}, {22, 278, 196, 40, -1}, {22, 324, 196, 40, -1},
@@ -46,11 +47,12 @@ static const struct { int x, y, w, h, page; } box[B_N] = {
     {MX, 430, 120, 38, 2}, {MX + 130, 430, 120, 38, 2}, {MX + 260, 430, 120, 38, 2}, {MX + 390, 430, 120, 38, 2}, {MX + 520, 430, 120, 38, 2},
     {MX, 236, 120, 22, 0}, {MX + 130, 236, 110, 22, 0}, {MX + 250, 236, 150, 22, 0}, {MX + 410, 236, 170, 22, 0},
     {W0 - 92, 6, 40, 32, -1}, {W0 - 48, 6, 40, 32, -1},
-    {MX, 178, 200, 38, 1}, {MX + 210, 178, 200, 38, 1}, {MX + 420, 178, 200, 38, 1},                              /* drawn by */
+    {MX, 178, 160, 38, 1}, {MX + 170, 178, 160, 38, 1}, {MX + 340, 178, 160, 38, 1},                              /* drawn by */
     {MX, 346, 200, 38, 1}, {MX + 210, 346, 200, 38, 1}, {MX + 420, 346, 200, 38, 1},                                                             /* edges */
     {MX, 430, 130, 38, 1}, {MX + 140, 430, 130, 38, 1}, {MX + 280, 430, 130, 38, 1},                               /* textures at a slant */
-    {MX, 514, 130, 38, 1}, {MX + 140, 514, 130, 38, 1},
-    {MX + 450, 514, 130, 38, 1}, {MX + 590, 514, 130, 38, 1},                                                      /* drawn with */
+    {MX + 470, 430, 100, 38, 1}, {MX + 580, 430, 100, 38, 1},                                                       /* frames per second */
+    {MX, 514, 128, 38, 1}, {MX + 138, 514, 128, 38, 1}, {MX + 276, 514, 128, 38, 1}, {MX + 414, 514, 128, 38, 1}, {MX + 552, 514, 128, 38, 1},   /* upscaling */
+    {MX + 530, 178, 100, 38, 1}, {MX + 640, 178, 100, 38, 1},                                                       /* drawn with */
 };
 
 static int S(int v) { return MulDiv(v, dpi, 96); }
@@ -126,7 +128,17 @@ static void set_word(const char *key, const char *val)
     out[n] = 0;
     write_text(L"native_settings.txt", out);
 }
+
 static void set_setting(const char *key, int val) { char s[16]; snprintf(s, sizeof s, "%d", val); set_word(key, s); }
+/* AMD's FSR 3: 0 off, 1 native, 2 quality, 3 balanced, 4 performance */
+static const char *const up_word[5] = {"off", "native", "quality", "balanced", "performance"};
+static const char *find_word(const char *b, const char *key)
+{
+    size_t k = strlen(key);
+    for (const char *l = b; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL)
+        if (!strncmp(l, key, k) && l[k] == '=') return l + k + 1;
+    return "";
+}
 
 /* native_gpu.txt: what draws. The game writes "drawing" while a card draws and puts the word back when it ends well. */
 static void load_card(void)
@@ -154,6 +166,11 @@ static void load_settings(void)
     if (scale_sel < 1 || scale_sel > 8) scale_sel = 2;
     edge_sel = get_setting(b, "edges", 0);
     if (edge_sel < 0 || edge_sel > 2) edge_sel = 0;
+    up_sel = 0;
+    if (!strncmp(find_word(b, "upscale"), "fsr3", 4)) {
+        up_sel = 1;
+        for (int i = 2; i < 5; i++) if (!strncmp(find_word(b, "quality"), up_word[i], strlen(up_word[i]))) up_sel = i;
+    }
     aniso_sel = get_setting(b, "aniso", 16);
     fps_sel = get_setting(b, "fps", 0) != 0;
     vulkan_sel = strstr(b, "\napi=vulkan") != NULL;
@@ -452,6 +469,11 @@ static void click(int b)
         break;
     case B_EDGE1: case B_EDGE0: case B_EDGE2: edge_sel = b == B_EDGE2 ? 2 : b == B_EDGE1; set_setting("edges", edge_sel); break;
     case B_AN1: case B_AN4: case B_AN16: aniso_sel = b == B_AN1 ? 1 : b == B_AN4 ? 4 : 16; set_setting("aniso", aniso_sel); break;
+    case B_UP0: case B_UP1: case B_UP2: case B_UP3: case B_UP4:
+        up_sel = b - B_UP0;
+        if (up_sel) set_word("quality", up_word[up_sel]);
+        set_word("upscale", up_sel ? "fsr3" : "off");
+        break;
     case B_FPS1: case B_FPS0: fps_sel = b == B_FPS1; set_setting("fps", fps_sel); break;
     case B_API0: case B_API1: vulkan_sel = b == B_API1; set_word("api", vulkan_sel ? "vulkan" : "d3d11"); break;
     case B_WS0: case B_WS1: wide_sel = b == B_WS1; set_setting("widescreen", wide_sel); break;
@@ -594,24 +616,30 @@ static void page_graphics(HDC dc)
     choice(dc, B_CARD2, L"NVIDIA / AMD", card_sel == 2);
     label(dc, 238, L"PICTURE SIZE   \x2013   bigger is sharper, but slower   (6\x00D7 and 8\x00D7: only with a graphics card)");
     for (int i = 0; i < 6; i++) choice(dc, B_SC1 + i, size[i], scale_sel == (i < 4 ? i + 1 : i == 4 ? 6 : 8));
-    label(dc, 322, L"EDGES   \x2013   TAA: also in motion, only with a graphics card");
-    choice(dc, B_EDGE1, L"Smoothed", edge_sel == 1);
-    choice(dc, B_EDGE2, L"Very smooth (TAA)", edge_sel == 2);
-    choice(dc, B_EDGE0, L"As drawn", !edge_sel);
-    label(dc, 406, L"TEXTURES AT A SLANT   \x2013   sharper floors and walls, only with a graphics card");
+    label(dc, 322, up_sel ? L"EDGES   \x2013   FSR 3 below smooths them itself" : L"EDGES   \x2013   TAA: also in motion, only with a graphics card");
+    choice(dc, B_EDGE1, L"Smoothed", edge_sel == 1 && !up_sel);
+    choice(dc, B_EDGE2, L"Very smooth (TAA)", edge_sel == 2 && !up_sel);
+    choice(dc, B_EDGE0, L"As drawn", !edge_sel && !up_sel);
+    label(dc, 406, L"TEXTURES AT A SLANT   \x2013   with a graphics card");
     choice(dc, B_AN1, L"Off", aniso_sel < 4);
     choice(dc, B_AN4, L"4\x00D7", aniso_sel >= 4 && aniso_sel < 16);
     choice(dc, B_AN16, L"16\x00D7", aniso_sel >= 16);
-    label(dc, 490, L"FRAMES PER SECOND IN THE CORNER   \x2013   F3 in the game");
+    text(dc, MX + 470, 406, 260, 22, L"FRAMES PER SECOND   \x2013   F3", 13, 600, TEAL, DT_LEFT | DT_SINGLELINE, UI);
     choice(dc, B_FPS1, L"Show", fps_sel);
     choice(dc, B_FPS0, L"Hide", !fps_sel);
-    text(dc, MX + 450, 490, 420, 22, L"DRAWN WITH   \x2013   Vulkan: new, only with a graphics card", 13, 600, TEAL, DT_LEFT | DT_SINGLELINE, UI);
+    text(dc, MX + 530, 154, 260, 22, L"DRAWN WITH", 13, 600, TEAL, DT_LEFT | DT_SINGLELINE, UI);
     choice(dc, B_API0, L"Direct3D 11", !vulkan_sel);
     choice(dc, B_API1, L"Vulkan", vulkan_sel);
+    label(dc, 490, L"UPSCALING, FSR 3   \x2013   draws the 3D smaller, only with a graphics card");
+    choice(dc, B_UP0, L"Off", !up_sel);
+    choice(dc, B_UP1, L"Native", up_sel == 1);
+    choice(dc, B_UP2, L"Quality", up_sel == 2);
+    choice(dc, B_UP3, L"Balanced", up_sel == 3);
+    choice(dc, B_UP4, L"Performance", up_sel == 4);
     if (card_failed) ONE(MX, 574, L"The game or the PC stopped while the graphics card was drawing. The processor draws until you choose the card again.", 13, 400, RGB(255, 200, 110));
     else if (vulkan_sel && !card_sel) ONE(MX, 574, L"Vulkan needs a graphics card. While the processor draws, the game uses Direct3D 11.", 13, 400, RGB(255, 200, 110));
-    else if (vulkan_sel && edge_sel == 2) ONE(MX, 574, L"Very smooth (TAA) is not there with Vulkan yet: the edges are drawn as with \x201CSmoothed\x201D. Used at the next start.", 13, 400, RGB(255, 200, 110));
-    else ONE(MX, 574, L"Used at the next start.", 13, 400, DIM);
+    else if (vulkan_sel && (up_sel || edge_sel == 2)) ONE(MX, 574, L"TAA and FSR 3 are not there with Vulkan yet: the edges are drawn as with \x201CSmoothed\x201D. Used at the next start.", 13, 400, RGB(255, 200, 110));
+    else ONE(MX, 574, up_sel ? L"Used at the next start. The first start with FSR 3 builds it from AMD's source: a few minutes, once." : L"Used at the next start.", 13, 400, DIM);
 }
 
 static void page_settings(HDC dc)

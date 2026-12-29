@@ -554,6 +554,7 @@ static DWORD WINAPI shots_every(void *arg)
 
 int main(int argc, char **argv)
 {
+    if (argc > 2 && !strcmp(argv[1], "--fsr3-shaders")) { int ge_fsr_shaders(const char *folder); return !ge_fsr_shaders(argv[2]); }   /* (tools/make_fsr3.py) */
     {
         u8 *base = (u8 *)GetModuleHandleA(NULL);
         IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);

@@ -218,7 +218,7 @@ static u8 stick(int v, int invert)
 /* Scripted presses for test runs: "--press start@25,cross@32.5,down@40:0.08" holds each
    button for 0.25 seconds by default (or the duration after ':') and saves a screenshot
    (native_press_N.bmp) just before it. */
-#define MAX_PRESS 64
+#define MAX_PRESS 200
 static struct { double at, duration; u32 btn; int shot; } g_press[MAX_PRESS];
 static int g_npress;
 static double g_t0;
@@ -237,9 +237,9 @@ void input_script(const char *spec)
         {"down", PSP_DOWN}, {"left", PSP_LEFT}, {"l", PSP_L}, {"r", PSP_R},
         {"triangle", PSP_TRI}, {"circle", PSP_CIRCLE}, {"cross", PSP_CROSS}, {"square", PSP_SQUARE},
         {"bug", 1u << 27}, {"sup", 1u << 28}, {"sdown", 1u << 29}, {"sleft", 1u << 30}, {"sright", 1u << 31},   /* left stick */
-        {"shot", 0}};                                   /* shot@T: only a screenshot */
+        {"quit", 1u << 26}, {"shot", 0}};                                   /* shot@T: only a screenshot */
     g_t0 = now_s();
-    char buf[1024];
+    static char buf[8192];
     snprintf(buf, sizeof buf, "%s", spec);
     for (char *tok = strtok(buf, ","); tok && g_npress < MAX_PRESS; tok = strtok(NULL, ",")) {
         char *at = strchr(tok, '@');
@@ -264,13 +264,18 @@ void input_script(const char *spec)
 static u32 script_buttons(void)
 {
     if (!g_npress) return 0;
-    double t = now_s() - g_t0;
+    /* NATIVE_GAME_CLOCK=1: the times count screen refreshes of the game, so a slow PC presses at the same moments */
+    static int game = -1; if (game < 0) game = getenv("NATIVE_GAME_CLOCK") != NULL;
+    extern u32 g_vcount;
+    double t = game ? g_vcount / 60.0 : now_s() - g_t0;
+    int plain = 0;                           /* "shot": one per picture, so shots close together show pictures in a row */
     u32 b = 0;
     for (int i = 0; i < g_npress; i++) {
-        if (t >= g_press[i].at - 0.05 && !g_press[i].shot) {
+        if (t >= g_press[i].at - 0.05 && !g_press[i].shot && !(!g_press[i].btn && plain++)) {
             g_press[i].shot = 1;
             char name[64];
             snprintf(name, sizeof name, "native_press_%d.bmp", i);
+            if (g_press[i].btn & (1u << 26)) { void card_ended_well(void); card_ended_well(); rt_log("input script: quit"); TerminateProcess(GetCurrentProcess(), 0); }
             video_screenshot(name);
             rt_log("input script: t=%.1f press %04X (screenshot %s)", t, g_press[i].btn, name);
         }

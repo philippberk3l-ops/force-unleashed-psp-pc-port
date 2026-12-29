@@ -946,6 +946,7 @@ static int vk_start(int want)
 #undef F
     vkGetDeviceQueue(vk_d, vk_qf, 0, &vk_q);
     if (getenv("NATIVE_VK_FAIL") || !vk_parts()) return vk_no("its programs or memory could not be set up");
+    snprintf(g_card_name, sizeof g_card_name, "Vulkan, %s", bp.deviceName);
     rt_log("GE: drawing with Vulkan %u.%u on %s (%s %s; depth kind %d, queues %u, clock %d bits)", bp.apiVersion >> 22 & 127, bp.apiVersion >> 12 & 1023, bp.deviceName,
            bd.driverName, bd.driverInfo, (int)vk_zf, vk_qf, vk_clock_bits);
     return 1;
