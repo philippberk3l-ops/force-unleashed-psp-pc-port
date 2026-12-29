@@ -17,7 +17,8 @@ typedef struct GdTarget {
     ID3D11Texture2D *color, *depth, *snap, *stage;
     ID3D11RenderTargetView *rtv;
     ID3D11DepthStencilView *dsv;
-    ID3D11ShaderResourceView *snap_srv, *color_srv;
+    ID3D11ShaderResourceView *snap_srv, *color_srv, *depth_srv;   /* depth_srv: only for FSR 3 */
+    int st_stale;                       /* the stencil is only in the alpha (ge_fsr.inc) */
     int snap_stale;                     /* drawn to since the sampling copy was taken */
     D3D11_RECT dirty;                   /* ... and where: the copy only needs this part */
 } GdTarget;
@@ -277,6 +278,8 @@ static void gd_mark_dirty(GdTarget *g, const D3D11_RECT *sc, const GdVert *v, in
     if (r.bottom > g->dirty.bottom) g->dirty.bottom = r.bottom;
 }
 
+static void fsr_leave(GdTarget *g);
+static void taa_gone(GdTarget *g);
 static GdTarget *gd_target_new(int W, int H)
 {
     int tries = 0;
@@ -292,7 +295,16 @@ again:;
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->snap);
     ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g->snap, NULL, &g->snap_srv);
     d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    if (g_fsr) { d.Format = DXGI_FORMAT_R24G8_TYPELESS; d.BindFlags |= D3D11_BIND_SHADER_RESOURCE; }     /* (its depth is read, too) */
     ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->depth);
+    if (g_fsr) {
+        D3D11_DEPTH_STENCIL_VIEW_DESC zd; memset(&zd, 0, sizeof zd);
+        zd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; zd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        D3D11_SHADER_RESOURCE_VIEW_DESC zv; memset(&zv, 0, sizeof zv);
+        zv.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; zv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; zv.Texture2D.MipLevels = 1;
+        ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, &zd, &g->dsv);
+        ID3D11Device_CreateShaderResourceView(g_dev, (ID3D11Resource *)g->depth, &zv, &g->depth_srv);
+    } else
     ID3D11Device_CreateDepthStencilView(g_dev, (ID3D11Resource *)g->depth, NULL, &g->dsv);
     if (!g->rtv || !g->color_srv || !g->snap_srv || !g->dsv) {      /* out of memory: wait for some */
         gd_target_free(g);
@@ -313,6 +325,8 @@ again:;
 static void gd_target_free(GdTarget *g)
 {
     if (!g) return;
+    taa_gone(g);
+    GD_RELEASE(g->depth_srv);
     GD_RELEASE(g->rtv); GD_RELEASE(g->dsv); GD_RELEASE(g->snap_srv); GD_RELEASE(g->color_srv);
     GD_RELEASE(g->color); GD_RELEASE(g->depth); GD_RELEASE(g->snap); GD_RELEASE(g->stage);
     free(g);
@@ -321,18 +335,23 @@ static void gd_target_free(GdTarget *g)
 /* As good as new, without making it anew. */
 static void gd_target_reset(GdTarget *g)
 {
+    taa_gone(g);
+    g->st_stale = 0;
     ID3D11DeviceContext_ClearDepthStencilView(g_ctx, g->dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_upload(GdTarget *g, const u32 *px)
 {
+    fsr_leave(g);
+    g->st_stale = g_fsr;
     ID3D11DeviceContext_UpdateSubresource(g_ctx, (ID3D11Resource *)g->color, 0, NULL, px, (UINT)g->W * 4, 0);
     gd_all_dirty(g);
 }
 
 static void gd_target_download(GdTarget *g, u32 *px)
 {
+    fsr_leave(g);
     if (!g->stage) {
         D3D11_TEXTURE2D_DESC d = {(UINT)g->W, (UINT)g->H, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
         ID3D11Device_CreateTexture2D(g_dev, &d, NULL, &g->stage);
@@ -454,13 +473,13 @@ static void gd_vertex(GdVert *o, const Vtx *v, const Raster *Q, int through, con
     o->pad = 0;
     if (!g_taa) return;
     float *l = g_gm[o - g_gb];
-    if (!through && v->pw > 0) {
+    if (!through && !g_flat3d && v->pw > 0) {
         float pw = 1.0f / v->pw;
         l[0] = (v->px / W * 2 - 1) * pw; l[1] = (1 - v->py / H * 2) * pw; l[2] = pw;
         g_gb_moves = 1;
     } else { l[0] = o->x; l[1] = o->y; l[2] = w; }
     l[3] = 0;
-    if (!through && taa_scene(Q)) { o->x += 2 * g_jx / W * w; o->y -= 2 * g_jy / H * w; }
+    if (!through && !g_flat3d && taa_scene(Q)) { o->x += 2 * g_jx / (float)Q->t->gd->W * w; o->y -= 2 * g_jy / (float)Q->t->gd->H * w; }
 }
 
 static void gd_submit(void);
@@ -556,7 +575,7 @@ static void gd_submit_(void)
     if (st_alpha) { k.m2[2] = 1; k.m2[3] = Q->szpass == 2 ? Q->sref : 0; }
     for (int i = 0; i < 3; i++) { k.tenv[i] = Q->tenv[i] / 255.0f; k.fogc[i] = Q->fogc[i] / 255.0f; }
     k.ex[0] = (float)Q->uv_w;
-    if (Q->tex_on && (Q->tex_vram || (Q->tex_rt && Q->depal == 2))) { k.fogc[3] = (float)Q->s; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
+    if (Q->tex_on && (Q->tex_vram || (Q->tex_rt && Q->depal == 2))) { k.fogc[3] = (float)g->W / (float)t->w; k.tenv[3] = 0.05f / (float)(Q->uv_w ? Q->uv_w : 1); }
     if (Q->tex_on && Q->tex_rt && Q->depal) { k.m3[0] = Q->depal; k.m3[1] = Q->dp_shift; k.m3[2] = Q->dp_mask; k.m3[3] = Q->dp_start | Q->tex_rt->fmt << 8; }
     k.uvxf[0] = Q->uvxf[0]; k.uvxf[1] = Q->uvxf[1]; k.uvxf[2] = Q->uvxf[2]; k.uvxf[3] = Q->uvxf[3];
     if (SUCCEEDED(ID3D11DeviceContext_Map(g_ctx, (ID3D11Resource *)g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) {
@@ -658,6 +677,11 @@ static void gd_submit_(void)
     }
     D3D11_VIEWPORT vp = {0, 0, (float)g->W, (float)g->H, 0, 1};
     D3D11_RECT sc = {Q->sx0, Q->sy0, Q->sx1 + 1, Q->sy1 + 1};
+    if (g->W != t->w * Q->s) {                /* drawn smaller for FSR 3 */
+        float kx = (float)g->W / (float)(t->w * Q->s), ky = (float)g->H / (float)(t->h * Q->s);
+        sc.left = (LONG)((float)sc.left * kx); sc.top = (LONG)((float)sc.top * ky); sc.right = (LONG)ceilf((float)sc.right * kx - 0.01f); sc.bottom = (LONG)ceilf((float)sc.bottom * ky - 0.01f);
+    }
+    if (g->st_stale && !Q->clear && Q->stencil_on && ((Q->sfunc & 7) > 1 || Q->szpass > 2 || Q->szfail > 2 || Q->sfail > 2)) fsr_stencil(g);
     { ID3D11ShaderResourceView *none[2] = {NULL, NULL}; ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 2, none); }
     ID3D11DeviceContext_OMSetRenderTargets(g_ctx, 1, &g->rtv, g->dsv);
     ID3D11DeviceContext_RSSetViewports(g_ctx, 1, &vp);

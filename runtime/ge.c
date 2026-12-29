@@ -68,6 +68,8 @@ static void ge_flush(void);
 static void ge_flush_r(int why);
 /* Direct3D renderer (ge_d3d.inc) */
 static int g_taa;                         /* 1: TAA is on (ge_taa.inc) */
+static int g_fsr;                         /* 1: ... with FSR 3 making the picture (ge_fsr.inc) */
+static int g_flat3d;                      /* the drawing uses the 3D way, but without perspective: something flat */
 static int g_gd;                          /* 1: drawing with Direct3D WARP */
 struct GdTarget; struct GdTex;
 static struct GdTarget *gd_target_new(int W, int H);
@@ -1331,11 +1333,16 @@ static void ge_flush_r(int why) { if (g_njobs) g_flush_why[why]++; ge_flush(); }
 static void enqueue(int kind, const Vtx *a, const Vtx *b, const Vtx *c, int through)
 {
     if (g_gd) {
-        if (g_taa && through && !R.clear && !g_scene_done && g_scene && (R.t->gd == g_scene || (R.tex_on && R.tex_rt && R.tex_rt->gd == g_scene))) {
-            gd_submit();                                  /* something flat after the 3D: the scene is finished */
-            if (g_scene_tris >= 200) taa_resolve();
+        if (g_taa && !R.clear && !g_scene_done) {
+            int flat = through || g_flat3d;
+            /* the scene is finished when something flat comes after the 3D. This game's glow and shimmer are flat too, but
+               they are pictures from video memory, and more 3D follows them. */
+            if (g_scene && flat && R.t->gd == g_scene && !(R.tex_on && (R.tex_rt || R.tex_vram))) {
+                gd_submit();
+                if (g_scene_tris >= 200) taa_resolve(); else fsr_leave(g_scene);
+            } else if (g_fsr && !flat && !g_small_on && taa_scene(&R)) { gd_submit(); fsr_scene_begin(R.t->gd); }
         }
-        if (g_taa && !through && g_scene_done) g_taa_after++;
+        if (g_taa && !through && !g_flat3d && g_scene_done) g_taa_after++;
         if (g_state_dirty) {
             /* A primitive whose state equals the waiting batch's joins it instead of being its
                own Direct3D draw: WARP does most of its work inside each draw call, on this
@@ -1606,7 +1613,7 @@ void ge_taa_flip(void)
     static u64 at; static u32 pics;
     if (!g_taa || !gd_my_thread() || !g_scene) return;
     gd_submit();
-    if (g_scene_tris >= 200) taa_resolve(); else g_hist_ok = 0;
+    if (g_fsr ? g_small_on : g_scene_tris >= 200) taa_resolve(); else if (!g_scene_done) g_hist_ok = 0;
     g_scene = NULL; g_scene_tris = g_scene_done = 0; g_vel_clear = 1;
     g_mv_now ^= 1;
     g_mvp[g_mv_now].nm = g_mvp[g_mv_now].nv = 0;
@@ -1614,14 +1621,31 @@ void ge_taa_flip(void)
     static const float hx[8] = {0, -0.25f, 0.25f, -0.375f, 0.125f, -0.125f, 0.375f, -0.4375f};      /* the Halton row, bases 2 and 3 */
     static const float hy[8] = {-0.1667f, 0.1667f, -0.3889f, -0.0556f, 0.2778f, -0.2778f, 0.0556f, 0.3889f};
     g_taa_turn++; g_jx = hx[g_taa_turn & 7]; g_jy = hy[g_taa_turn & 7];
+    if (g_fsr) fsr.jitter(g_taa_turn, &g_jx, &g_jy);
     pics++;
     if (now_us() - at > 10000000) {
-        if (at) rt_log("TAA: %u pictures, %.1f%% of the 3D things found again, %llu triangles a picture after the flat ones began", pics,
-                       g_mv_n ? 100.0 * (double)g_mv_hit / (double)g_mv_n : 0, (unsigned long long)(g_taa_after / (pics ? pics : 1)));
+        if (at) rt_log("%s: %u pictures (%llu smoothed, %llu enlarged plainly), %.1f%% of the 3D things found again, %llu triangles a picture after the flat ones began; it sees %.3g to %.3g", g_fsr ? "FSR 3" : "TAA", pics,
+                       (unsigned long long)g_taa_pics, (unsigned long long)g_fsr_plain,
+                       g_mv_n ? 100.0 * (double)g_mv_hit / (double)g_mv_n : 0, (unsigned long long)(g_taa_after / (pics ? pics : 1)), g_cam.znear, g_cam.zfar);
+        g_taa_pics = g_fsr_plain = 0;
         at = now_us(); pics = 0; g_mv_n = g_mv_hit = g_taa_after = 0;
     }
 }
 
+/* The scene's camera, for FSR 3: how far away is what has a certain depth, and how much does it see. */
+static void taa_camera(void)
+{
+    float s = projm[11], b = projm[14], zs = f24(cmd[0x44]), a = s ? projm[10] / s : 0;
+    if (!s || projm[3] || projm[7] || projm[15] || !b || !zs || !projm[5] || !taa_scene(&R)) return;
+    float n = b / (-1 - a), f = b / (1 - a);         /* the distances at the two ends of the depth range */
+    if (n < 0 || !(n < 1e30f)) n = 1e30f;
+    if (f < 0 || !(f < 1e30f)) f = 1e30f;
+    g_cam.a = a; g_cam.b = b; g_cam.s = zs; g_cam.c = f24(cmd[0x47]);
+    g_cam.znear = n < f ? n : f; g_cam.zfar = n < f ? f : n;
+    if (g_cam.znear >= 1e30f) g_cam.znear = 1;
+    if (g_cam.zfar > g_cam.znear * 100000) g_cam.zfar = g_cam.znear * 100000;
+    g_cam.fov = 2 * atanf(1 / fabsf(projm[5]));
+}
 static void do_prim(u32 data)
 {
     g_perf_prims++;
@@ -1650,6 +1674,8 @@ static void do_prim(u32 data)
     }
     g_perf_vtx_us += now_us() - tv0;
     if (g_taa) {
+        g_flat3d = !through && !projm[3] && !projm[7] && !projm[11];
+        if (!through && !g_flat3d && !R.clear && R.zwrite && R.ztest_on) taa_camera();
         if (!through && !R.clear) taa_match(&f, vb, count, stride, vaddr, type, vt);
         else for (int i = 0; i < count; i++) vb[i].pw = 0;
     }

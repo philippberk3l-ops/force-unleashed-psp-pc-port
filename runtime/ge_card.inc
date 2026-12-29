@@ -48,6 +48,7 @@ void card_ended_well(void)                          /* the game ends in an order
 static HRESULT card_device(void)                    /* the device of the chosen chip, or WARP */
 {
     D3D_FEATURE_LEVEL fl;
+    static const D3D_FEATURE_LEVEL ask[4] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};   /* (11.1: only FSR 3 needs it) */
     int want = card_choice();
     if (want) {
         IDXGIFactory1 *fa = NULL; IDXGIAdapter1 *ad = NULL;
@@ -58,7 +59,7 @@ static HRESULT card_device(void)                    /* the device of the chosen 
                 && (want == 1 ? d.VendorId == 0x8086 : d.VendorId == 0x10DE || d.VendorId == 0x1002)) {
                 if (!getenv("NATIVE_GPU")) card_write("drawing");      /* stays in the file if this run ends badly */
                 g_card = want;
-                hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                hr = D3D11CreateDevice((IDXGIAdapter *)ad, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, ask, 4,
                                        D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
                 if (FAILED(hr) || fl < D3D_FEATURE_LEVEL_10_0) {
                     if (g_ctx) { ID3D11DeviceContext_Release(g_ctx); g_ctx = NULL; }
