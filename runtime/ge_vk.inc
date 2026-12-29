@@ -27,7 +27,7 @@
     F(vkCmdEndRendering) F(vkCmdBindPipeline) F(vkCmdBindDescriptorSets) F(vkCmdBindVertexBuffers) F(vkCmdPushConstants) F(vkCmdSetViewport) F(vkCmdSetScissor) \
     F(vkCmdSetBlendConstants) F(vkCmdSetDepthTestEnable) F(vkCmdSetDepthWriteEnable) F(vkCmdSetDepthCompareOp) F(vkCmdSetStencilTestEnable) F(vkCmdSetStencilOp) \
     F(vkCmdSetStencilCompareMask) F(vkCmdSetStencilWriteMask) F(vkCmdSetStencilReference) F(vkCmdDraw) F(vkCmdCopyImage) F(vkCmdCopyBufferToImage) \
-    F(vkCmdCopyImageToBuffer) F(vkCmdClearDepthStencilImage) F(vkCreateSwapchainKHR) F(vkDestroySwapchainKHR) F(vkGetSwapchainImagesKHR) \
+    F(vkCmdCopyImageToBuffer) F(vkCmdBlitImage) F(vkCmdClearDepthStencilImage) F(vkCreateSwapchainKHR) F(vkDestroySwapchainKHR) F(vkGetSwapchainImagesKHR) \
     F(vkAcquireNextImageKHR) F(vkQueuePresentKHR) F(vkCreateQueryPool) F(vkCmdResetQueryPool) F(vkCmdWriteTimestamp2) F(vkGetQueryPoolResults) F(vkDestroyDevice)
 #define F(n) static PFN_##n n;
 VK_FIRST(F) VK_INST(F) VK_DEV(F)
@@ -348,15 +348,16 @@ static void vk_target_upload(struct VkTarget *t, const u32 *px)
     vk_fill(vk_c, &t->color, &sd);
     vk_all_dirty(t);
 }
-static void vk_target_download(struct VkTarget *t, u32 *px)
+/* any picture's pixels, once the card has made it */
+static void vk_pic_read(VkPic *pic, u32 *px)
 {
     static VkBuf back;
-    VkDeviceSize n = (VkDeviceSize)t->color.w * t->color.h * 4;
+    VkDeviceSize n = (VkDeviceSize)pic->w * pic->h * 4;
     if (back.n < n) { vk_buf_free(&back); if (!vk_buf_make(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT, 2, &back)) vk_check(-2, "memory for a picture"); }   /* (nothing is on its way: see the wait) */
     vk_pass_end();
-    vk_pic_to(vk_c, &t->color, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkBufferImageCopy r = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {(u32)t->color.w, (u32)t->color.h, 1}};
-    vkCmdCopyImageToBuffer(vk_c, t->color.i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, back.b, 1, &r);
+    vk_pic_to(vk_c, pic, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy r = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {(u32)pic->w, (u32)pic->h, 1}};
+    vkCmdCopyImageToBuffer(vk_c, pic->i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, back.b, 1, &r);
     VkBufferMemoryBarrier2 m = {.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, .srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
         .dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, .dstAccessMask = VK_ACCESS_2_HOST_READ_BIT, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .buffer = back.b, .size = VK_WHOLE_SIZE};
@@ -369,6 +370,43 @@ static void vk_target_download(struct VkTarget *t, u32 *px)
     }
     memcpy(px, back.p, (size_t)n);
     vk_open();
+}
+static void vk_target_download(struct VkTarget *t, u32 *px) { vk_pic_read(&t->color, px); }
+
+/* the game's glow buffer in the PSP's own size (see ge_small.inc) */
+static VkPic *vk_small(int w, int h)
+{
+    static VkPic k[16]; static int n;
+    for (int i = 0; i < n; i++) if (k[i].w == w && k[i].h == h) return &k[i];
+    if (n == 16 || !vk_pic_make(w, h, 1, VK_FORMAT_B8G8R8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &k[n])) return NULL;
+    return &k[n++];
+}
+static void vk_resize(VkPic *from, VkPic *to)
+{
+    VkImageBlit r = {.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .srcOffsets = {{0, 0, 0}, {from->w, from->h, 1}},
+                     .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .dstOffsets = {{0, 0, 0}, {to->w, to->h, 1}}};
+    vk_pic_to(vk_c, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vk_pic_to(vk_c, to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdBlitImage(vk_c, from->i, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, VK_FILTER_NEAREST);
+}
+static int vk_target_pick(struct VkTarget *t, int s, int w, int h, u32 *px)
+{
+    VkPic *k = t->color.w == w * s && t->color.h == h * s ? vk_small(w, h) : NULL;
+    if (!k) return 0;
+    vk_pass_end();
+    vk_resize(&t->color, k);
+    vk_pic_read(k, px);
+    return 1;
+}
+static int vk_target_spread(struct VkTarget *t, int s, int w, int h, const u32 *px)
+{
+    VkPic *k = t->color.w == w * s && t->color.h == h * s ? vk_small(w, h) : NULL;
+    if (!k) return 0;
+    D3D11_SUBRESOURCE_DATA sd = {px, (UINT)w * 4, 0};
+    vk_pass_end();
+    vk_fill(vk_c, k, &sd);
+    vk_resize(k, &t->color);
+    vk_all_dirty(t);
+    return 1;
 }
 static struct VkTex *vk_tex_new(int w, int h, int levels, const D3D11_SUBRESOURCE_DATA *sd)
 {

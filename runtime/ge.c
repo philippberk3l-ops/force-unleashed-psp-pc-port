@@ -77,6 +77,10 @@ static void gd_target_reset(struct GdTarget *g);
 static void gd_target_free(struct GdTarget *g);
 static void gd_target_upload(struct GdTarget *g, const u32 *px);
 static void gd_target_download(struct GdTarget *g, u32 *px);
+static int gd_full_copies(void);
+static int gd_target_pick(struct GdTarget *g, int s, int w, int h, u32 *px);
+static int gd_target_spread(struct GdTarget *g, int s, int w, int h, const u32 *px);
+static u32 g_small_px[512 * 512];           /* a target as the PSP has it, a pixel each (ge_small.inc) */
 static void gd_tex_free(struct GdTex *t);
 static void *g_defer[4096];
 static int g_ndefer;
@@ -115,6 +119,17 @@ static u32 target_bytes(Target *t) { return (u32)(t->stride * t->h * bpp_of_fb(t
    never flushed over memory the game itself wrote in the meantime. The game uses VRAM as
    scratch space while loading levels, so a flush of a stale copy corrupts its data. */
 static u64 vram_hash(Target *t);
+/* NATIVE_FULL_COPIES=2: is the small copy (g_small_px) what the whole picture (t->color) says? */
+static void small_check(Target *t, const char *what)
+{
+    static u64 n, bad;
+    u64 off = 0;
+    int s = t->s, W = t->w * s, h = s >> 1;
+    for (int y = 0; y < t->h; y++) for (int x = 0; x < t->w; x++) off += g_small_px[y * t->w + x] != t->color[(y * s + h) * W + x * s + h];
+    n++; bad += off != 0;
+    if (off || n % 256 == 0) rt_log("GE: small copy, %s of %08X (%dx%d, x%d): %llu pixels wrong (%llu copies, %llu not the same)", what, t->addr, t->w, t->h, s,
+                                   (unsigned long long)off, (unsigned long long)n, (unsigned long long)bad);
+}
 /* With Direct3D, drawing stays in Direct3D: VRAM is written when something reads it. */
 u64 g_perf_down_us, g_perf_downs, g_perf_newrt_us, g_perf_newrts, g_perf_submit_us;
 u64 g_perf_down_nth[8];             /* the same by place in the picture: the first one waits for the scene */
@@ -123,14 +138,16 @@ static void target_to_vram(Target *t)
     if (!g_gd || !t->gd || !t->gpu_dirty) return;
     ge_flush_r(13);
     u64 t0 = now_us();
-    gd_target_download(t->gd, t->color);
+    int small = t->w * t->h <= 512 * 512 && gd_target_pick(t->gd, t->s, t->w, t->h, g_small_px);
+    if (!small || gd_full_copies() == 2) gd_target_download(t->gd, t->color);
+    if (small && gd_full_copies() == 2) small_check(t, "read back");
     g_perf_down_us += now_us() - t0; g_perf_downs++;
     { static u64 fr; static int k; if (fr != g_frame) { fr = g_frame; k = 0; } g_perf_down_nth[k & 7] += now_us() - t0; k++; }
     { void prof_readback(void *who, u32 addr, int fmt); prof_readback(__builtin_return_address(0), t->addr, t->fmt); }
     int s = t->s, h = s >> 1, W = t->w * s, bpp = bpp_of_fb(t->fmt);
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
-            u32 col = t->color[(y * s + h) * W + x * s + h];
+            u32 col = small ? g_small_px[y * t->w + x] : t->color[(y * s + h) * W + x * s + h];
             u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
             if (bpp == 4) SW(a, argb_to_fb(col, 3)); else SH(a, (u16)argb_to_fb(col, t->fmt));
         }
@@ -150,7 +167,23 @@ static u64 vram_hash(Target *t)
 /* Load VRAM into the copy (after the game or a block transfer wrote VRAM itself). */
 static void vram_to_target(Target *t)
 {
-    int s = t->s, W = t->w * s, bpp = bpp_of_fb(t->fmt);
+    int s = t->s, W = t->w * s, bpp = bpp_of_fb(t->fmt), small = g_gd && t->gd && s > 1 && t->w * t->h <= 512 * 512;
+    if (small) {
+        for (int y = 0; y < t->h; y++)
+            for (int x = 0; x < t->w; x++) {
+                u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
+                g_small_px[y * t->w + x] = fb_to_argb(bpp == 4 ? LW(a) : LHU(a), t->fmt);
+            }
+        small = gd_target_spread(t->gd, s, t->w, t->h, g_small_px);
+        if (small && gd_full_copies() == 2) {       /* every pixel, not only the middle ones */
+            u64 off = 0;
+            gd_target_download(t->gd, t->color);
+            for (int y = 0; y < t->h * s; y++) for (int x = 0; x < W; x++) off += t->color[y * W + x] != g_small_px[y / s * t->w + x / s];
+            if (off) rt_log("GE: small copy, loading of %08X (%dx%d, x%d): %llu pixels wrong", t->addr, t->w, t->h, s, (unsigned long long)off);
+            small_check(t, "loading");
+        }
+    }
+    if (!small)
     for (int y = 0; y < t->h; y++)
         for (int x = 0; x < t->w; x++) {
             u32 a = t->addr + (u32)((y * t->stride + x) * bpp);
@@ -159,7 +192,7 @@ static void vram_to_target(Target *t)
                 for (int xx = 0; xx < s; xx++) t->color[(y * s + yy) * W + x * s + xx] = col;
         }
     t->vhash = vram_hash(t);
-    if (g_gd && t->gd) { gd_target_upload(t->gd, t->color); t->gpu_dirty = 0; }
+    if (g_gd && t->gd) { if (!small) gd_target_upload(t->gd, t->color); t->gpu_dirty = 0; }
 }
 
 /* If the game changed this target's VRAM since the GE last saw it, take the game's version. */

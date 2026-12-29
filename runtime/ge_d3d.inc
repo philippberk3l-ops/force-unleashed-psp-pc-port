@@ -907,3 +907,4 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
 }
 
 #include "ge_vk.inc"
+#include "ge_small.inc"
