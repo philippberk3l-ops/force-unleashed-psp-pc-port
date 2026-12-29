@@ -865,7 +865,7 @@ static int gd_present(Target *t, HWND hwnd, int widescreen)
     ID3D11ShaderResourceView *none = NULL;
     ID3D11DeviceContext_PSSetShaderResources(g_ctx, 0, 1, &none);
     ID3D11DeviceContext_Flush(g_ctx);
-    { u64 t0 = gd_now_us(); IDXGISwapChain_Present(g_swap, 0, 0); g_gd_present_us += gd_now_us() - t0; }
+    { u64 t0 = gd_now_us(); HRESULT shown = IDXGISwapChain_Present(g_swap, 0, 0); g_gd_present_us += gd_now_us() - t0; static int told; if (FAILED(shown) && !told++) rt_log("GE: the picture could not be shown (%08lX, the card says %08lX)", (unsigned long)shown, (unsigned long)ID3D11Device_GetDeviceRemovedReason(g_dev)); }
     /* flip model: the back buffer's view must be bound again each frame (kept, D3D11 rotates it) */
     gd_stats_tick();
     return 1;

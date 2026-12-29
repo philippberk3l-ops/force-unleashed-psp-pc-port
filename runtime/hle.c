@@ -145,7 +145,7 @@ static void blur_flip(void)
 u32 disp_SetMode(CPU *c) { return 0; }
 u32 disp_SetFrameBuf(CPU *c)
 {
-    g_perf_flips++;
+    g_perf_flips++; { void perf_frame(void); perf_frame(); }
     { extern void ge_taa_flip(void); ge_taa_flip(); }
     blur_flip();
     if (loading_flip()) return 0;           /* nothing new in that buffer: keep the last picture up */

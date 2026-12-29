@@ -36,6 +36,7 @@ static ID3D11SamplerState *f_near, *f_lin;
 static ID3D11PixelShader *g_ps_fin, *g_ps_fdn, *g_ps_fup, *g_ps_fst;
 static struct { int rw, rh, ow, oh; int (*frame)(const Fsr3Frame *f); void (*jitter)(unsigned turn, float *x, float *y); } fsr;
 static GdTarget *g_small;                          /* while small: the full picture; else the small one, waiting */
+static int g_fsr_dead;                             /* it failed in the middle of the game: everything is drawn in full size from then on */
 static int g_small_on;                             /* the scene's target is the small one now */
 static u64 g_fsr_plain;                            /* times something flat came between the 3D: enlarged the plain way */
 
@@ -189,10 +190,14 @@ static void fsr_start(void)
 {
     static const char *const name[4] = {"native", "quality", "balanced", "performance"};
     char why[200] = "";
+    if (!g_card && (g_set.upscale || g_set.edges == 2)) rt_log("GE: the processor draws: neither FSR 3 nor TAA");
     if (!g_card || !g_set.upscale) return;
     g_fsr = fsr_open(why, sizeof why);
     if (g_fsr) {
         g_small = gd_target_new(fsr.rw, fsr.rh);
+        if (!g_small->rtv || !g_small->color_srv || !g_small->dsv || !g_small->depth_srv) { g_fsr = 0; snprintf(why, sizeof why, "no room for its small picture"); }
+    }
+    if (g_fsr) {
         fsr.jitter(0, &g_jx, &g_jy);
         rt_log("GE: FSR 3 %s: the 3D is drawn at %d x %d and made into %d x %d", name[g_set.quality & 3], fsr.rw, fsr.rh, fsr.ow, fsr.oh);
     } else { rt_log("GE: no FSR 3 (%s): TAA instead", why); g_set.edges = 2; }
@@ -240,7 +245,7 @@ static void fsr_swap(GdTarget *g)                    /* the target keeps its pla
 /* The first 3D of a picture: go on in the small one. */
 static void fsr_scene_begin(GdTarget *g)
 {
-    if (g->W != fsr.ow || g->H != fsr.oh) return;
+    if (g_fsr_dead || g->W != fsr.ow || g->H != fsr.oh) return;
     ID3D11ShaderResourceView *in[4] = {g->color_srv, g->depth_srv, NULL, NULL};
     float num[8] = {(float)fsr.rw, (float)fsr.rh, (float)g->W, (float)g->H};
     f_quad(g_ps_fdn, &g_small->rtv, 1, g_small->dsv, in, num, fsr.rw, fsr.rh);
@@ -262,6 +267,7 @@ static void fsr_leave(GdTarget *g)
     fsr_back(g, NULL);
     g_fsr_plain++;
 }
+static void fsr_still(unsigned turn, float *x, float *y) { (void)turn; *x = *y = 0; }
 static void fsr_resolve(GdTarget *g)
 {
     static u64 was;
@@ -275,7 +281,10 @@ static void fsr_resolve(GdTarget *g)
     was = now;
     f_color.v = g->color_srv; f_color.mips = 1;
     Fsr3Frame f = {&f_color, f_depth, f_move, f_react, f_out, g_jx, g_jy, ms < 1 ? 1 : ms > 100 ? 100 : ms, zn, zf, g_cam.fov, 0.3f, !g_hist_ok};
-    if (!fsr.frame(&f)) { static int once; if (!once++) rt_log("GE: FSR 3 could not make a picture"); fsr_leave(g); return; }
+    if (!fsr.frame(&f)) {
+        rt_log("GE: FSR 3 could not make a picture: full size without it from now on");
+        g_fsr_dead = 1; fsr.jitter = fsr_still; fsr_leave(g); return;
+    }
     fsr_back(g, f_out->v);
     g_hist_ok = 1; g_taa_pics++;
 }
@@ -353,4 +362,12 @@ int ge_fsr_shaders(const char *folder)
     } while (FindNextFileA(h, &fd));
     FindClose(h);
     return all > 0;
+}
+
+/* For the log: what draws, and how. */
+void ge_mode(char *to, size_t n)
+{
+    static const char *const name[4] = {"native", "quality", "balanced", "performance"};
+    if (g_fsr && !g_fsr_dead) snprintf(to, n, "%s, FSR 3 %s, %d x %d to %d x %d", g_card_name, name[g_set.quality & 3], fsr.rw, fsr.rh, fsr.ow, fsr.oh);
+    else snprintf(to, n, "%s, %s, %d x %d", g_card_name, g_fsr ? "FSR 3 failed" : g_taa ? "TAA" : g_set.edges ? "smoothed edges" : "plain edges", 480 * g_set.scale, 272 * g_set.scale);
 }
