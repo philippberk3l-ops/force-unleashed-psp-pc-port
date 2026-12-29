@@ -114,7 +114,7 @@ static void perf_report(void)
         rt_log("read backs, ms per picture, in order: %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f", q[0] / fl / 1000, q[1] / fl / 1000, q[2] / fl / 1000, q[3] / fl / 1000, q[4] / fl / 1000, q[5] / fl / 1000, q[6] / fl / 1000, q[7] / fl / 1000);
         memset(q, 0, 8 * sizeof *q); }
       g_perf_down_us = g_perf_downs = g_perf_newrt_us = g_perf_newrts = g_perf_submit_us = 0; }
-    { extern u64 g_snd_blocks; extern int g_snd_peak; rt_log("sound: %.0f blocks/s, loudest %d", g_snd_blocks / sec, g_snd_peak); g_snd_blocks = 0; g_snd_peak = 0; }
+    { extern u64 g_snd_blocks; extern int g_snd_peak; extern u32 g_snd_gaps; rt_log("sound: %.0f blocks/s, loudest %d, %u gaps", g_snd_blocks / sec, g_snd_peak, g_snd_gaps); g_snd_blocks = 0; g_snd_peak = 0; g_snd_gaps = 0; }
     if (getenv("NATIVE_PAD_WAIT") || getenv("NATIVE_BIG_SHADER") || getenv("NATIVE_WHOLE_SNAP")) rt_log("turn: %s", g_perf_turn & 1 ? "old" : "new");
     rt_log("perf: %.0f vblank/s, %.0f game frames/s | per second: GE %.0f ms (VRAM checks %.0f), present %.0f ms, sas %.0f ms, idle %.0f ms, game code+rest %.0f ms",
            (vblanks - vb0) / sec, g_perf_flips / sec, g_perf_ge / sec / 1000, g_perf_check / sec / 1000,
