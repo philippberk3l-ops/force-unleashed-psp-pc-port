@@ -13,7 +13,7 @@ typedef u32 (*HleFn)(CPU *c);
 u32 g_module_uid;
 char g_set_args[256];
 /* by name: filled in by position, a new field once moved "renderer" to 0 (the slow backup renderer) */
-Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .level_30 = 1, .saber_blur = 12, .aniso = 16 };
+Settings g_set = { .scale = 2, .smooth = 1, .vsync = 1, .volume = 80, .renderer = 1, .skip_intro = 1, .fast_loading = 1, .level_fps = 30, .saber_blur = 12, .aniso = 16 };
 static int g_language = 1, g_confirm_cross = 1;
 
 /* The options the game is started with: none. The Force Unleashed's BOOT.BIN is the game itself
@@ -49,7 +49,7 @@ void settings_load(void)
                   "# unlock_all: 1 = every unlockable (costumes, arenas, game types, historic missions) is open\nunlock_all=0\n"
                   "# skip_intro: 1 = no logo movies at the start\nskip_intro=1\n"
                   "# fast_loading: 1 = loading screens draw less and finish sooner\nfast_loading=1\n"
-                  "# level_30: 1 = levels run at 30 pictures a second, as the game expects; faster ones speed parts of it up\nlevel_30=1\n"
+                  "# level_fps: most pictures a second in levels, 30, 20 or 0 = no limit. More speed parts of the game up\nlevel_fps=30\n"
                   "# saber_blur: widest blur of a swinging lightsaber in percent, 100 = as on the PSP\nsaber_blur=12\n"
                   "# args: start-up options for the game (none are needed)\nargs=\n"
                   "log_hle=0\n", f);
@@ -83,11 +83,11 @@ void settings_load(void)
         else if (!strcmp(line, "saber_blur")) g_set.saber_blur = n < 0 ? 0 : n > 100 ? 100 : n;
         else if (!strcmp(line, "skip_intro")) g_set.skip_intro = n;
         else if (!strcmp(line, "fast_loading")) g_set.fast_loading = n;
-        else if (!strcmp(line, "level_30")) g_set.level_30 = n;
+        else if (!strcmp(line, "level_fps")) g_set.level_fps = n;
         else if (!strcmp(line, "unlock_all")) g_set.unlock_all = n;
     }
     fclose(f);
-    if (getenv("NATIVE_LEVEL_30")) g_set.level_30 = atoi(getenv("NATIVE_LEVEL_30"));               /* test runs */
+    if (getenv("NATIVE_LEVEL_FPS")) g_set.level_fps = atoi(getenv("NATIVE_LEVEL_FPS"));            /* test runs */
     if (getenv("NATIVE_FAST_LOADING")) g_set.fast_loading = atoi(getenv("NATIVE_FAST_LOADING"));   /* test runs */
     if (getenv("NATIVE_SCALE")) { int n = atoi(getenv("NATIVE_SCALE")); g_set.scale = n < 1 ? 1 : n > 8 ? 8 : n; }   /* test runs */
     if (getenv("NATIVE_EDGES")) g_set.edges = atoi(getenv("NATIVE_EDGES"));
@@ -147,16 +147,17 @@ static void blur_flip(void)
     }
 }
 
-/* Levels at 30 pictures a second. Much of the game goes by the clock, but hundreds of its counters and movements take
+/* Levels at 30 pictures a second (or 20). Much of the game goes by the clock, but hundreds of its counters and movements take
    one step a picture. A PSP is busy with a level for about two screen refreshes; a fast graphics card needs one, and
-   those parts then ran at double speed. So a level's picture stays up for two refreshes. Menus (at most 1300 or so
+   those parts then ran at double speed. So a level's picture stays up for two refreshes (three). Menus (at most 1300 or so
    draws; the duel has 4300 to 10400) and loading screens go on as they are. */
 static void level_pace(void)
 {
     extern u32 g_vcount; static u32 last; static int level, other;
     if (g_frame_prims >= 1800) { other = 0; if (level < 4) level++; }
     else if (level && (g_frame_prims < 200 || ++other >= 30)) level = other = 0;
-    if (g_set.level_30 && level == 4) while (g_vcount - last < 2) vblank_wait(0);
+    u32 hold = g_set.level_fps <= 0 || g_set.level_fps > 30 ? 0 : g_set.level_fps > 20 ? 2 : 3;
+    if (level == 4) while (g_vcount - last < hold) vblank_wait(0);
     last = g_vcount;
 }
 
